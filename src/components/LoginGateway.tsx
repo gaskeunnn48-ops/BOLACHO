@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Loader2,
   Lock,
   MessageSquareMore,
   User,
@@ -219,8 +220,8 @@ export function LoginGateway() {
                   onClick={() =>
                     showToast(
                       config.dataMode === 'live-gas'
-                        ? 'Hubungi Administrator CHO untuk reset password di Script Properties Apps Script.'
-                        : 'Pada mode Live Sheet / Demo Lokal, Anda bisa langsung klik Login atau pilih akses cepat di bawah.',
+                        ? 'Hubungi Administrator CHO untuk reset password melalui menu Kelola User.'
+                        : 'Pada mode Live Sheet / Demo Lokal, Anda bisa langsung klik Login.',
                       'info'
                     )
                   }
@@ -283,9 +284,16 @@ export function LoginGateway() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] hover:from-[#1E40AF] hover:to-[#1D4ED8] disabled:opacity-60 text-white font-bold text-xs shadow-md shadow-blue-600/20 transition"
+              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] hover:from-[#1E40AF] hover:to-[#1D4ED8] disabled:opacity-70 text-white font-bold text-xs shadow-md shadow-blue-600/20 inline-flex items-center justify-center gap-2 transition"
             >
-              {submitting ? 'Memverifikasi...' : 'Login'}
+              {submitting ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Memverifikasi akun...</span>
+                </>
+              ) : (
+                'Login'
+              )}
             </button>
           </form>
 

@@ -90,9 +90,71 @@
   animation: bolaTabInLeft 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes bolaOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bolaFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes bolaProgressSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(40%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes bolaDashboardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bola-orbit-spin {
+  animation: bolaOrbitSpin 9s linear infinite;
+}
+
+.bola-float {
+  animation: bolaFloat 3.2s ease-in-out infinite;
+}
+
+.bola-progress-sweep {
+  animation: bolaProgressSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.bola-dashboard-enter {
+  animation: bolaDashboardIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bola-tab-enter-right,
-  .bola-tab-enter-left {
+  .bola-tab-enter-left,
+  .bola-orbit-spin,
+  .bola-float,
+  .bola-progress-sweep,
+  .bola-dashboard-enter {
     animation: none;
   }
 }

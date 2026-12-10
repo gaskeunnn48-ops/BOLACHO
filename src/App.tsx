@@ -1,10 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Clock3, Megaphone } from 'lucide-react';
 import { BriefingSection } from './components/BriefingSection';
 import { ExecutiveSummary } from './components/ExecutiveSummary';
 import { Header } from './components/Header';
 import { IssuesSection } from './components/IssuesSection';
 import { KpiCards, type DashboardTab } from './components/KpiCards';
+import { LoadingTransition } from './components/LoadingTransition';
 import { LoginGateway } from './components/LoginGateway';
 import { OvertimeSection } from './components/OvertimeSection';
 import { BriefingPreviewModal } from './components/modals/BriefingPreviewModal';
@@ -17,7 +18,12 @@ import { UserManagementModal } from './components/modals/UserManagementModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DashboardProvider, useDashboard } from './context/DashboardContext';
 import { ToastProvider } from './context/ToastContext';
-import type { BriefingRecord, DeleteTarget, EditTarget } from './types/dashboard';
+import {
+  ROLE_LABELS,
+  type BriefingRecord,
+  type DeleteTarget,
+  type EditTarget,
+} from './types/dashboard';
 import { filterDatasetByPeriod } from './utils/analytics';
 
 const TAB_ORDER: Record<DashboardTab, number> = {
@@ -28,8 +34,16 @@ const TAB_ORDER: Record<DashboardTab, number> = {
 
 function DashboardShell() {
   const { session } = useAuth();
-  const { dataset, selectedPeriod, selectedDate, updateRecord, deleteRecord } =
-    useDashboard();
+  const {
+    dataset,
+    config,
+    syncStatus,
+    customLogo,
+    selectedPeriod,
+    selectedDate,
+    updateRecord,
+    deleteRecord,
+  } = useDashboard();
 
   const [activeTab, setActiveTab] = useState<DashboardTab>('briefing');
   const [tabDirection, setTabDirection] = useState<'right' | 'left'>('right');
@@ -40,6 +54,63 @@ function DashboardShell() {
     useState<BriefingRecord | null>(null);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+
+  const [splashPhase, setSplashPhase] = useState<'hidden' | 'loading' | 'fading'>(() =>
+    session ? 'loading' : 'hidden'
+  );
+  const [minSplashElapsed, setMinSplashElapsed] = useState(false);
+  const prevSessionTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!session) {
+      prevSessionTokenRef.current = null;
+      setSplashPhase('hidden');
+      setMinSplashElapsed(false);
+      return;
+    }
+
+    if (prevSessionTokenRef.current !== session.token) {
+      prevSessionTokenRef.current = session.token;
+      setSplashPhase('loading');
+      setMinSplashElapsed(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || splashPhase !== 'loading') return;
+
+    const minTimer = window.setTimeout(() => {
+      setMinSplashElapsed(true);
+    }, 950);
+
+    const failsafeTimer = window.setTimeout(() => {
+      setSplashPhase('fading');
+    }, 8000);
+
+    return () => {
+      window.clearTimeout(minTimer);
+      window.clearTimeout(failsafeTimer);
+    };
+  }, [session, splashPhase]);
+
+  const initialDataReady =
+    config.dataMode === 'demo' ||
+    syncStatus === 'synced' ||
+    syncStatus === 'error';
+
+  useEffect(() => {
+    if (splashPhase === 'loading' && minSplashElapsed && initialDataReady) {
+      setSplashPhase('fading');
+    }
+  }, [splashPhase, minSplashElapsed, initialDataReady]);
+
+  useEffect(() => {
+    if (splashPhase !== 'fading') return;
+    const hideTimer = window.setTimeout(() => {
+      setSplashPhase('hidden');
+    }, 340);
+    return () => window.clearTimeout(hideTimer);
+  }, [splashPhase]);
 
   const tabBarRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<DashboardTab, HTMLButtonElement | null>>({
@@ -96,7 +167,7 @@ function DashboardShell() {
     updateIndicator();
     window.addEventListener('resize', updateIndicator);
     return () => window.removeEventListener('resize', updateIndicator);
-  }, [activeTab, scopedCounts, session]);
+  }, [activeTab, scopedCounts, session, splashPhase]);
 
   const tabs: Array<{
     id: DashboardTab;
@@ -116,12 +187,21 @@ function DashboardShell() {
 
   const initialModalTab: InputTab = activeTab;
 
+  const splashStatusText =
+    splashPhase === 'fading' || initialDataReady
+      ? 'Dashboard siap ditampilkan...'
+      : 'Memuat data Briefing, Overtime & Log Aplikasi...';
+
   return (
     <>
       {!session ? (
         <LoginGateway />
       ) : (
-        <div className="min-h-screen flex flex-col">
+        <div
+          className={`min-h-screen flex flex-col ${
+            splashPhase === 'fading' ? 'bola-dashboard-enter' : ''
+          }`}
+        >
           <Header
             onOpenInputModal={() => setInputModalOpen(true)}
             onOpenConfigModal={() => setConfigModalOpen(true)}
@@ -265,6 +345,17 @@ function DashboardShell() {
         open={usersModalOpen}
         onClose={() => setUsersModalOpen(false)}
       />
+      {session && (
+        <LoadingTransition
+          visible={splashPhase !== 'hidden'}
+          fading={splashPhase === 'fading'}
+          username={session.username}
+          roleLabel={ROLE_LABELS[session.role]}
+          statusText={splashStatusText}
+          progressDone={initialDataReady}
+          customLogo={customLogo}
+        />
+      )}
       <ToastContainer />
     </>
   );
