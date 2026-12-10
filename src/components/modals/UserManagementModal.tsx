@@ -3,6 +3,7 @@ import {
   Eye,
   EyeOff,
   Pencil,
+  Save,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -412,13 +413,14 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full py-2 rounded-full bola-btn-primary text-white font-bold shadow disabled:opacity-60 transition"
+                  className="w-full py-2 px-4 rounded-full bola-btn-primary bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#2563EB] hover:from-[#16387D] hover:to-[#1D4ED8] text-white font-bold shadow-md disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition"
                 >
+                  <Save className="w-3.5 h-3.5" />
                   {submitting
                     ? 'Menyimpan...'
                     : editingUsername
                     ? 'Simpan Perubahan'
-                    : 'Tambah Akun'}
+                    : 'Simpan Akun'}
                 </button>
               </form>
             </div>

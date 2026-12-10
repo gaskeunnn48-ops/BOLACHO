@@ -497,7 +497,7 @@ export function EditRecordModal({
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bola-btn-primary text-white font-bold shadow disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bola-btn-primary bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#2563EB] hover:from-[#16387D] hover:to-[#1D4ED8] text-white font-bold shadow-md disabled:opacity-60 transition"
             >
               <Save className="w-3.5 h-3.5" />
               {saving ? 'Menyimpan...' : 'Simpan perubahan'}

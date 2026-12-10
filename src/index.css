@@ -51,6 +51,15 @@
   color: #ffffff;
 }
 
+.bola-btn-primary {
+  background: linear-gradient(135deg, #102b63 0%, #1d4ed8 55%, #2563eb 100%);
+  color: #ffffff;
+}
+
+.bola-btn-primary:hover {
+  background: linear-gradient(135deg, #16387d 0%, #1d4ed8 55%, #1e40af 100%);
+}
+
 @keyframes bolaTabInRight {
   from {
     opacity: 0;
