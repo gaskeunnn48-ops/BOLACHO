@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Flame, Trash2, X } from 'lucide-react';
+import { Award, Flame, Pencil, Trash2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
@@ -30,11 +30,16 @@ import {
 } from './TableControls';
 
 interface OvertimeSectionProps {
+  onEditRow: (row: OvertimeRecord) => void;
   onRequestDeleteRow: (row: OvertimeRecord) => void;
 }
 
-export function OvertimeSection({ onRequestDeleteRow }: OvertimeSectionProps) {
-  const { canDelete } = useAuth();
+export function OvertimeSection({
+  onEditRow,
+  onRequestDeleteRow,
+}: OvertimeSectionProps) {
+  const { canEdit, canDelete } = useAuth();
+  const showActions = canEdit || canDelete;
   const { dataset, selectedPeriod, selectedDate, setSelectedDate } =
     useDashboard();
   const { showToast } = useToast();
@@ -357,7 +362,7 @@ export function OvertimeSection({ onRequestDeleteRow }: OvertimeSectionProps) {
                     <th className="py-2 px-3">Shift</th>
                     <th className="py-2 px-3">Durasi</th>
                     <th className="py-2 px-3">Reason Overtime</th>
-                    {canDelete && (
+                    {showActions && (
                       <th className="py-2 px-3 text-right no-print">Aksi</th>
                     )}
                   </tr>
@@ -366,7 +371,7 @@ export function OvertimeSection({ onRequestDeleteRow }: OvertimeSectionProps) {
                   {pagination.visibleItems.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={canDelete ? 6 : 5}
+                        colSpan={showActions ? 6 : 5}
                         className="py-7 text-center text-slate-400"
                       >
                         Tidak ada data overtime yang cocok dengan filter.
@@ -428,16 +433,30 @@ export function OvertimeSection({ onRequestDeleteRow }: OvertimeSectionProps) {
                               </div>
                             )}
                           </td>
-                          {canDelete && (
+                          {showActions && (
                             <td className="py-2 px-3 text-right whitespace-nowrap align-top no-print">
-                              <button
-                                type="button"
-                                onClick={() => onRequestDeleteRow(row)}
-                                title={`Hapus data OT ${row.nama}`}
-                                className="inline-flex items-center justify-center p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-0.5">
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditRow(row)}
+                                    title={`Edit data OT ${row.nama}`}
+                                    className="inline-flex items-center justify-center p-1 rounded-full text-slate-400 hover:text-[#1D4ED8] hover:bg-[#E0ECFF] transition"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onRequestDeleteRow(row)}
+                                    title={`Hapus data OT ${row.nama}`}
+                                    className="inline-flex items-center justify-center p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           )}
                         </tr>

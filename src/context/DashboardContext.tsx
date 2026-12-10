@@ -14,15 +14,18 @@ import type {
   AppendRowPayload,
   BriefingRecord,
   DashboardDataset,
+  DeleteTarget,
   IssueRecord,
   OvertimeRecord,
   PendingQueueItem,
   SyncStatus,
+  UpdateRecordPayload,
 } from '../types/dashboard';
 import {
   appendRowsApi,
-  deleteOvertimeApi,
+  deleteRecordApi,
   fetchLiveDashboardData,
+  updateRecordApi,
 } from '../services/api';
 import {
   loadConfig,
@@ -62,9 +65,10 @@ interface DashboardContextValue {
   syncData: (manual?: boolean) => Promise<void>;
   saveConfig: (next: AppConfig) => void;
   addOvertimeRows: (rows: AppendOvertimePayload[]) => Promise<void>;
-  deleteOvertimeRow: (target: OvertimeRecord) => Promise<void>;
   addBriefingRow: (row: AppendBriefingPayload) => Promise<void>;
   addIssueRow: (row: AppendIssuePayload) => Promise<void>;
+  updateRecord: (payload: UpdateRecordPayload) => Promise<void>;
+  deleteRecord: (target: DeleteTarget) => Promise<void>;
   retryPendingQueue: () => Promise<void>;
   resetDemoData: () => void;
 }
@@ -122,7 +126,7 @@ function toIssueRecord(row: AppendIssuePayload): IssueRecord {
 }
 
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
-  const { session, canInput, canDelete } = useAuth();
+  const { session, canInput, canEdit, canDelete } = useAuth();
   const { showToast } = useToast();
 
   const [config, setConfig] = useState<AppConfig>(() => loadConfig());
@@ -327,16 +331,143 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [submitRows]
   );
 
-  const deleteOvertimeRow = useCallback(
-    async (target: OvertimeRecord) => {
-      if (!canDelete) {
-        throw new Error('Role Anda tidak memiliki izin hapus data.');
+  const updateRecord = useCallback(
+    async (payload: UpdateRecordPayload) => {
+      if (!canEdit) {
+        throw new Error('Hanya Administrator yang dapat mengubah data.');
       }
 
       setDataset((prev) => {
         const next: DashboardDataset = {
-          ...prev,
-          overtime: prev.overtime.filter((r) => r.id !== target.id),
+          overtime: [...prev.overtime],
+          briefing: [...prev.briefing],
+          issues: [...prev.issues],
+        };
+
+        if (payload.tipe === 'overtime') {
+          const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
+          const updatedItem: OvertimeRecord = {
+            ...payload.original,
+            isoDate: formatIsoDate(dt),
+            dateObj: dt,
+            dateKey: formatDateKey(dt),
+            fullDate: formatFullDate(dt),
+            periodKey: formatPeriodKey(dt),
+            nama: payload.updated.nama.trim().toUpperCase(),
+            shiftCode: payload.updated.shiftCode,
+            shiftTime: payload.updated.shiftTime,
+            durasi: payload.updated.durasi,
+            reasonCategory: payload.updated.reasonCategory,
+            reasonDetail: payload.updated.reasonDetail,
+          };
+          next.overtime = next.overtime.map((r) =>
+            r.id === payload.original.id ? updatedItem : r
+          );
+        } else if (payload.tipe === 'briefing') {
+          const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
+          const nextFoto = payload.updated.fotoBase64
+            ? payload.updated.fotoBase64
+            : payload.updated.clearPhoto
+            ? undefined
+            : payload.updated.fotoUrl ?? payload.original.fotoUrl;
+          const updatedItem: BriefingRecord = {
+            ...payload.original,
+            isoDate: formatIsoDate(dt),
+            dateObj: dt,
+            dateKey: formatDateKey(dt),
+            fullDate: formatFullDate(dt),
+            periodKey: formatPeriodKey(dt),
+            kategori: payload.updated.kategori,
+            materi: payload.updated.materi,
+            pic: payload.updated.pic.trim().toUpperCase(),
+            fotoUrl: nextFoto,
+          };
+          next.briefing = next.briefing.map((r) =>
+            r.id === payload.original.id ? updatedItem : r
+          );
+        } else {
+          const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
+          const updatedItem: IssueRecord = {
+            ...payload.original,
+            isoDate: formatIsoDate(dt),
+            dateObj: dt,
+            dateKey: formatDateKey(dt),
+            fullDate: formatFullDate(dt),
+            periodKey: formatPeriodKey(dt),
+            aplikasi: payload.updated.aplikasi.trim().toUpperCase(),
+            jamMulai: payload.updated.jamMulai,
+            downtime: payload.updated.downtime,
+            rootCause: payload.updated.rootCause,
+          };
+          next.issues = next.issues.map((r) =>
+            r.id === payload.original.id ? updatedItem : r
+          );
+        }
+
+        if (config.dataMode === 'demo') {
+          saveDemoDataset(next);
+        }
+        return next;
+      });
+
+      const moduleLabel =
+        payload.tipe === 'overtime'
+          ? 'Data Overtime'
+          : payload.tipe === 'briefing'
+          ? 'Data Briefing'
+          : 'Log Gangguan';
+
+      if (config.dataMode === 'demo') {
+        showToast(`${moduleLabel} berhasil diperbarui (Demo Lokal).`, 'success');
+        return;
+      }
+
+      if (!session?.token || !config.webhookUrl) {
+        showToast('Harus login mode Apps Script untuk menyimpan perubahan.', 'error');
+        return;
+      }
+
+      try {
+        const res = await updateRecordApi(config, session.token, payload);
+        if (!res.ok) {
+          throw new Error(res.error || 'Gagal memperbarui data di Apps Script.');
+        }
+        showToast(`${moduleLabel} berhasil diperbarui di Google Sheet.`, 'success');
+        window.setTimeout(() => {
+          void syncData(false);
+        }, 1500);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal memperbarui data di server.',
+          'error'
+        );
+        void syncData(false);
+        throw err;
+      }
+    },
+    [canEdit, config, session, showToast, syncData]
+  );
+
+  const deleteRecord = useCallback(
+    async (target: DeleteTarget) => {
+      if (!canDelete) {
+        throw new Error('Hanya Administrator yang memiliki izin hapus data.');
+      }
+
+      setDataset((prev) => {
+        const next: DashboardDataset = {
+          overtime:
+            target.tipe === 'overtime'
+              ? prev.overtime.filter((r) => r.id !== target.record.id)
+              : prev.overtime,
+          briefing:
+            target.tipe === 'briefing'
+              ? prev.briefing.filter((r) => r.id !== target.record.id)
+              : prev.briefing,
+          issues:
+            target.tipe === 'issue'
+              ? prev.issues.filter((r) => r.id !== target.record.id)
+              : prev.issues,
         };
         if (config.dataMode === 'demo') {
           saveDemoDataset(next);
@@ -344,8 +475,15 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
 
+      const label =
+        target.tipe === 'overtime'
+          ? `Data OT ${target.record.nama}`
+          : target.tipe === 'briefing'
+          ? `Briefing ${target.record.dateKey}`
+          : `Log ${target.record.aplikasi}`;
+
       if (config.dataMode === 'demo') {
-        showToast(`Data OT ${target.nama} (${target.dateKey}) dihapus.`, 'success');
+        showToast(`${label} dihapus.`, 'success');
         return;
       }
 
@@ -355,23 +493,24 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await deleteOvertimeApi(config, session?.token ?? '', target);
+        const res = await deleteRecordApi(config, session?.token ?? '', target);
         if (!res.ok) {
           throw new Error(res.error || 'Gagal menghapus baris di Apps Script.');
         }
         showToast(
-          `Data OT ${target.nama} berhasil dihapus (${res.deleted ?? 1} baris sheet).`,
+          `${label} berhasil dihapus (${res.deleted ?? 1} baris sheet).`,
           'success'
         );
         window.setTimeout(() => {
           void syncData(false);
-        }, 1800);
+        }, 1500);
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : 'Gagal menghapus baris di server.',
           'error'
         );
         void syncData(false);
+        throw err;
       }
     },
     [canDelete, config, session, showToast, syncData]
@@ -450,9 +589,10 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         syncData,
         saveConfig,
         addOvertimeRows,
-        deleteOvertimeRow,
         addBriefingRow,
         addIssueRow,
+        updateRecord,
+        deleteRecord,
         retryPendingQueue,
         resetDemoData,
       }}

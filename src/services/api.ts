@@ -4,8 +4,12 @@ import type {
   AppendRowPayload,
   BriefingRecord,
   DashboardDataset,
+  DeleteTarget,
   IssueRecord,
+  ManagedUser,
   OvertimeRecord,
+  UpdateRecordPayload,
+  UpsertUserPayload,
   UserRole,
 } from '../types/dashboard';
 import { parseGoogleSheetRows } from '../utils/csvParser';
@@ -369,4 +373,113 @@ export async function deleteOvertimeApi(
       },
     }
   );
+}
+
+function serializeRecordSummary(target: DeleteTarget | UpdateRecordPayload) {
+  if (target.tipe === 'overtime') {
+    const r = 'record' in target ? target.record : target.original;
+    return {
+      id: r.id,
+      nama: r.nama,
+      tanggal: r.isoDate,
+      shiftCode: r.shiftCode,
+      durasi: r.durasi,
+      reasonCategory: r.reasonCategory,
+    };
+  }
+  if (target.tipe === 'briefing') {
+    const r = 'record' in target ? target.record : target.original;
+    return {
+      id: r.id,
+      tanggal: r.isoDate,
+      kategori: r.kategori,
+      pic: r.pic,
+      materi: r.materi,
+    };
+  }
+  const r = 'record' in target ? target.record : target.original;
+  return {
+    id: r.id,
+    tanggal: r.isoDate,
+    aplikasi: r.aplikasi,
+    downtime: r.downtime,
+    rootCause: r.rootCause,
+  };
+}
+
+export async function updateRecordApi(
+  config: AppConfig,
+  token: string,
+  payload: UpdateRecordPayload
+): Promise<{ ok: boolean; updated?: number; error?: string }> {
+  return postGasJson<{ ok: boolean; updated?: number; error?: string }>(
+    config.webhookUrl,
+    {
+      action: 'updateRecord',
+      token,
+      tipe: payload.tipe,
+      id: payload.original.id,
+      original: serializeRecordSummary(payload),
+      record: payload.updated,
+    }
+  );
+}
+
+export async function deleteRecordApi(
+  config: AppConfig,
+  token: string,
+  target: DeleteTarget
+): Promise<{ ok: boolean; deleted?: number; error?: string }> {
+  if (config.dataMode === 'live-csv' && target.tipe === 'overtime') {
+    return deleteOvertimeApi(config, token, target.record);
+  }
+  return postGasJson<{ ok: boolean; deleted?: number; error?: string }>(
+    config.webhookUrl,
+    {
+      action: 'deleteRecord',
+      token,
+      tipe: target.tipe,
+      target: serializeRecordSummary(target),
+    }
+  );
+}
+
+export interface UsersResponse {
+  ok: boolean;
+  users?: ManagedUser[];
+  error?: string;
+}
+
+export async function listUsersApi(
+  config: AppConfig,
+  token: string
+): Promise<UsersResponse> {
+  return postGasJson<UsersResponse>(config.webhookUrl, {
+    action: 'listUsers',
+    token,
+  });
+}
+
+export async function upsertUserApi(
+  config: AppConfig,
+  token: string,
+  payload: UpsertUserPayload
+): Promise<UsersResponse> {
+  return postGasJson<UsersResponse>(config.webhookUrl, {
+    action: 'upsertUser',
+    token,
+    ...payload,
+  });
+}
+
+export async function deleteUserApi(
+  config: AppConfig,
+  token: string,
+  username: string
+): Promise<UsersResponse> {
+  return postGasJson<UsersResponse>(config.webhookUrl, {
+    action: 'deleteUser',
+    token,
+    username,
+  });
 }

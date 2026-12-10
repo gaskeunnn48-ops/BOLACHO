@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Eye, Image as ImageIcon, X } from 'lucide-react';
+import { Eye, Image as ImageIcon, Pencil, Trash2, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
 import type { BriefingRecord } from '../types/dashboard';
@@ -17,9 +18,16 @@ import {
 
 interface BriefingSectionProps {
   onPreviewBriefing: (record: BriefingRecord) => void;
+  onEditBriefing: (record: BriefingRecord) => void;
+  onDeleteBriefing: (record: BriefingRecord) => void;
 }
 
-export function BriefingSection({ onPreviewBriefing }: BriefingSectionProps) {
+export function BriefingSection({
+  onPreviewBriefing,
+  onEditBriefing,
+  onDeleteBriefing,
+}: BriefingSectionProps) {
+  const { canEdit, canDelete } = useAuth();
   const { dataset, selectedPeriod, selectedDate, setSelectedDate } =
     useDashboard();
   const { showToast } = useToast();
@@ -288,7 +296,7 @@ export function BriefingSection({ onPreviewBriefing }: BriefingSectionProps) {
                   <th className="py-2 px-3.5 w-32">Tanggal</th>
                   <th className="py-2 px-3.5">Materi briefing</th>
                   <th className="py-2 px-3.5 w-36">Kategori</th>
-                  <th className="py-2 px-3.5 w-44">PIC</th>
+                  <th className="py-2 px-3.5 w-48">PIC</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-[11.5px]">
@@ -341,17 +349,45 @@ export function BriefingSection({ onPreviewBriefing }: BriefingSectionProps) {
                             <span className="font-medium text-slate-700">
                               {item.pic}
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onPreviewBriefing(item);
-                              }}
-                              title="Lihat detail & foto briefing"
-                              className="p-1 rounded-full text-slate-400 hover:text-[#1D4ED8] hover:bg-[#E0ECFF] no-print transition"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-0.5 no-print">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onPreviewBriefing(item);
+                                }}
+                                title="Lihat detail & foto briefing"
+                                className="p-1 rounded-full text-slate-400 hover:text-[#1D4ED8] hover:bg-[#E0ECFF] transition"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onEditBriefing(item);
+                                  }}
+                                  title="Edit materi briefing"
+                                  className="p-1 rounded-full text-slate-400 hover:text-[#1D4ED8] hover:bg-[#E0ECFF] transition"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteBriefing(item);
+                                  }}
+                                  title="Hapus materi briefing"
+                                  className="p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </td>
                       </tr>

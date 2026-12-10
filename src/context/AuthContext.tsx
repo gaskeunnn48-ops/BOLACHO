@@ -13,6 +13,7 @@ import { useToast } from './ToastContext';
 interface AuthContextValue {
   session: AuthSession | null;
   canInput: boolean;
+  canEdit: boolean;
   canDelete: boolean;
   isAdmin: boolean;
   loginDemo: (role: UserRole, customUsername?: string) => void;
@@ -25,8 +26,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const DEMO_NAMES: Record<UserRole, string> = {
   view: 'Viewer Demo',
-  input: 'Operator Input Demo',
-  admin: 'Admin Demo',
+  input: 'Inputer Demo',
+  admin: 'Administrator Demo',
 };
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -132,7 +133,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const canInput = session?.role === 'input' || session?.role === 'admin';
-  const canDelete = session?.role === 'input' || session?.role === 'admin';
+  const canEdit = session?.role === 'admin';
+  const canDelete = session?.role === 'admin';
   const isAdmin = session?.role === 'admin';
 
   return (
@@ -140,6 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         session,
         canInput,
+        canEdit,
         canDelete,
         isAdmin,
         loginDemo,

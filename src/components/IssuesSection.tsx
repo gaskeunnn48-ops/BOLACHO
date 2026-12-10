@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { Pencil, Trash2, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
+import type { IssueRecord } from '../types/dashboard';
 import { computeDowntimeByApp, filterDatasetByPeriod } from '../utils/analytics';
 import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
@@ -13,7 +15,17 @@ import {
   TableToolbar,
 } from './TableControls';
 
-export function IssuesSection() {
+interface IssuesSectionProps {
+  onEditIssue: (item: IssueRecord) => void;
+  onDeleteIssue: (item: IssueRecord) => void;
+}
+
+export function IssuesSection({
+  onEditIssue,
+  onDeleteIssue,
+}: IssuesSectionProps) {
+  const { canEdit, canDelete } = useAuth();
+  const showActions = canEdit || canDelete;
   const { dataset, selectedPeriod, selectedDate, setSelectedDate } =
     useDashboard();
   const { showToast } = useToast();
@@ -168,12 +180,15 @@ export function IssuesSection() {
                   <th className="py-2 px-3.5 w-32">Aplikasi / Sistem</th>
                   <th className="py-2 px-3.5 w-28">Downtime</th>
                   <th className="py-2 px-3.5">Root Cause &amp; Dampak</th>
+                  {showActions && (
+                    <th className="py-2 px-3.5 text-right w-20 no-print">Aksi</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-[11.5px]">
                 {pagination.visibleItems.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="py-7 text-center text-slate-400">
+                    <td colSpan={showActions ? 5 : 4} className="py-7 text-center text-slate-400">
                       Tidak ada log gangguan pada filter ini.
                     </td>
                   </tr>
@@ -199,6 +214,32 @@ export function IssuesSection() {
                       <td className="py-2 px-3.5 text-slate-700 align-top leading-relaxed whitespace-pre-line break-words">
                         {item.rootCause}
                       </td>
+                      {showActions && (
+                        <td className="py-2 px-3.5 text-right whitespace-nowrap align-top no-print">
+                          <div className="inline-flex items-center justify-end gap-0.5">
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => onEditIssue(item)}
+                                title={`Edit log gangguan ${item.aplikasi}`}
+                                className="p-1 rounded-full text-slate-400 hover:text-[#1D4ED8] hover:bg-[#E0ECFF] transition"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteIssue(item)}
+                                title={`Hapus log gangguan ${item.aplikasi}`}
+                                className="p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}

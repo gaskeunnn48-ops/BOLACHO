@@ -1,5 +1,11 @@
 export type UserRole = 'view' | 'input' | 'admin';
 
+export const ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Administrator',
+  input: 'Inputer',
+  view: 'Viewer',
+};
+
 export type DataMode = 'demo' | 'live-gas' | 'live-csv';
 
 export type ShiftCode = 'FAG' | 'FAK' | 'FAS' | 'FBE' | 'FBM' | 'FCK' | 'FCO' | 'REG';
@@ -147,3 +153,60 @@ export interface ExecutiveSummaryData {
   dominantBriefing: string;
   dominantBriefingCount: number;
 }
+
+export interface ManagedUser {
+  username: string;
+  role: UserRole;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UpsertUserPayload {
+  username: string;
+  role: UserRole;
+  password?: string;
+  isNew?: boolean;
+}
+
+export type RecordTarget =
+  | { tipe: 'overtime'; record: OvertimeRecord }
+  | { tipe: 'briefing'; record: BriefingRecord }
+  | { tipe: 'issue'; record: IssueRecord };
+
+export type EditTarget = RecordTarget;
+export type DeleteTarget = RecordTarget;
+
+export interface UpdateOvertimePayload {
+  tanggal: string;
+  nama: string;
+  shiftCode: ShiftCode;
+  shiftTime: string;
+  durasi: number;
+  reasonCategory: string;
+  reasonDetail: string;
+}
+
+export interface UpdateBriefingPayload {
+  tanggal: string;
+  kategori: string;
+  materi: string;
+  pic: string;
+  fotoUrl?: string;
+  fotoBase64?: string;
+  fotoFileName?: string;
+  fotoMimeType?: string;
+  clearPhoto?: boolean;
+}
+
+export interface UpdateIssuePayload {
+  tanggal: string;
+  aplikasi: string;
+  jamMulai: string;
+  downtime: number;
+  rootCause: string;
+}
+
+export type UpdateRecordPayload =
+  | { tipe: 'overtime'; original: OvertimeRecord; updated: UpdateOvertimePayload }
+  | { tipe: 'briefing'; original: BriefingRecord; updated: UpdateBriefingPayload }
+  | { tipe: 'issue'; original: IssueRecord; updated: UpdateIssuePayload };

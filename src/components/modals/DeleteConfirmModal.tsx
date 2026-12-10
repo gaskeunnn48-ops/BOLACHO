@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
-import type { OvertimeRecord } from '../../types/dashboard';
+import type { DeleteTarget } from '../../types/dashboard';
+import { extractBriefingPreview } from '../../utils/briefingFormat';
 import { formatHoursId } from '../../utils/dates';
 
 interface DeleteConfirmModalProps {
-  target: OvertimeRecord | null;
+  target: DeleteTarget | null;
   onClose: () => void;
-  onConfirm: (target: OvertimeRecord) => Promise<void>;
+  onConfirm: (target: DeleteTarget) => Promise<void>;
 }
 
 export function DeleteConfirmModal({
@@ -28,13 +29,19 @@ export function DeleteConfirmModal({
     }
   };
 
+  const titleByType = {
+    overtime: 'Konfirmasi Hapus Overtime',
+    briefing: 'Konfirmasi Hapus Briefing',
+    issue: 'Konfirmasi Hapus Log Gangguan',
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-[#091836]/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
       <div className="bg-white rounded-2xl border border-[#DCE6F5] shadow-2xl max-w-md w-full overflow-hidden">
         <div className="bola-hero px-5 py-3.5 text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-blue-200" />
-            <h3 className="font-extrabold text-sm">Konfirmasi Hapus Overtime</h3>
+            <h3 className="font-extrabold text-sm">{titleByType[target.tipe]}</h3>
           </div>
           <button
             type="button"
@@ -47,22 +54,54 @@ export function DeleteConfirmModal({
         </div>
 
         <div className="p-4 space-y-2.5 text-xs text-slate-600">
-          <p>Apakah Anda yakin ingin menghapus log overtime berikut?</p>
-          <div className="p-3 rounded-xl bg-[#EDF4FE] border border-[#BFD4F2] space-y-1">
-            <div className="font-extrabold text-xs sm:text-sm text-[#0F1F3D]">
-              {target.nama}
+          <p>Apakah Anda yakin ingin menghapus data berikut dari database?</p>
+
+          {target.tipe === 'overtime' && (
+            <div className="p-3 rounded-xl bg-[#EDF4FE] border border-[#BFD4F2] space-y-1">
+              <div className="font-extrabold text-xs sm:text-sm text-[#0F1F3D]">
+                {target.record.nama}
+              </div>
+              <div className="text-slate-700">
+                {target.record.fullDate} • Shift{' '}
+                <strong>{target.record.shiftCode}</strong> ({target.record.shiftTime}) •{' '}
+                <strong className="text-[#1D4ED8]">
+                  {formatHoursId(target.record.durasi)} jam
+                </strong>
+              </div>
+              <div className="text-slate-500">
+                Reason Overtime: {target.record.reasonCategory}
+                {target.record.reasonDetail ? ` — ${target.record.reasonDetail}` : ''}
+              </div>
             </div>
-            <div className="text-slate-700">
-              {target.fullDate} • Shift <strong>{target.shiftCode}</strong> ({target.shiftTime}) •{' '}
-              <strong className="text-[#1D4ED8]">
-                {formatHoursId(target.durasi)} jam
-              </strong>
+          )}
+
+          {target.tipe === 'briefing' && (
+            <div className="p-3 rounded-xl bg-[#EDF4FE] border border-[#BFD4F2] space-y-1">
+              <div className="font-extrabold text-xs sm:text-sm text-[#0F1F3D]">
+                {extractBriefingPreview(target.record.materi).headline}
+              </div>
+              <div className="text-slate-700">
+                {target.record.fullDate} • {target.record.kategori} • PIC:{' '}
+                <strong>{target.record.pic}</strong>
+              </div>
             </div>
-            <div className="text-slate-500">
-              Reason Overtime: {target.reasonCategory}
-              {target.reasonDetail ? ` — ${target.reasonDetail}` : ''}
+          )}
+
+          {target.tipe === 'issue' && (
+            <div className="p-3 rounded-xl bg-[#EDF4FE] border border-[#BFD4F2] space-y-1">
+              <div className="font-extrabold text-xs sm:text-sm text-[#0F1F3D]">
+                {target.record.aplikasi} — {target.record.downtime} menit
+              </div>
+              <div className="text-slate-700">
+                {target.record.fullDate} • Mulai {target.record.jamMulai}
+              </div>
+              {target.record.rootCause && (
+                <div className="text-slate-500 line-clamp-2">
+                  {target.record.rootCause}
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
 
         <div className="px-5 py-3 bg-[#F8FBFF] border-t border-[#DCE6F5] flex items-center justify-end gap-2">

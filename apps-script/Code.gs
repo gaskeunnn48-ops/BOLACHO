@@ -1,13 +1,13 @@
 /**
- * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.0
+ * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.1
  *
  * Fitur keamanan & integrasi:
- * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan plaintext di frontend).
+ * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
  * 2. Autentikasi session token (TTL 4 jam) via CacheService + RBAC ('view' | 'input' | 'admin').
- * 3. LockService untuk mencegah race condition saat tulis/hapus paralel.
- * 4. Dual-write ke tab spesifik ('Overtime', 'Briefing', 'Gangguan Sistem') & sheet pertama ('ALL DATA').
- * 5. Upload foto Briefing ke Google Drive folder (opsional) dengan fallback metadata aman.
- * 6. Hapus baris Overtime sinkron across 'Overtime' dan 'ALL DATA'.
+ * 3. LockService untuk mencegah race condition saat tulis/edit/hapus paralel.
+ * 4. Dual-write, Edit, & Hapus sinkron di tab spesifik ('Overtime', 'Briefing', 'Gangguan Sistem') & 'ALL DATA'.
+ * 5. Manajemen akun user (Admin, Inputer, Viewer) terenkripsi melalui ScriptProperties.
+ * 6. Upload foto Briefing ke Google Drive folder (opsional) dengan fallback metadata aman.
  *
  * Cara setup awal:
  * 1. Tempel kode ini di Extensions -> Apps Script pada Google Spreadsheet Anda.
@@ -85,22 +85,31 @@ function setupInitialSecurity() {
     props.setProperty('AUTH_SALT', salt);
   }
 
-  // Ganti password awal sebelum menjalankan setupInitialSecurity()
-  var initialAccounts = [
-    { username: 'viewer', role: 'view', password: 'ChangeMeView!2026' },
-    { username: 'operator', role: 'input', password: 'ChangeMeInput!2026' },
-    { username: 'admin', role: 'admin', password: 'ChangeMeAdmin!2026' }
-  ];
-
+  // Ganti password awal Administrator di bawah sebelum menjalankan setupInitialSecurity()
+  var existingRaw = props.getProperty('AUTH_USERS_JSON');
   var usersMap = {};
-  for (var i = 0; i < initialAccounts.length; i++) {
-    var acc = initialAccounts[i];
-    usersMap[acc.username.toLowerCase()] = {
-      username: acc.username,
-      role: acc.role,
-      hash: hashPassword(acc.password, salt)
-    };
+  if (existingRaw) {
+    try {
+      usersMap = JSON.parse(existingRaw) || {};
+    } catch (parseErr) {
+      usersMap = {};
+    }
   }
+
+  var nowIso = new Date().toISOString();
+  var adminKey = 'admin';
+  var initialAdminPassword = 'ChangeMeAdmin!2026';
+
+  usersMap[adminKey] = {
+    username: 'admin',
+    role: 'admin',
+    hash: hashPassword(initialAdminPassword, salt),
+    createdAt:
+      usersMap[adminKey] && usersMap[adminKey].createdAt
+        ? usersMap[adminKey].createdAt
+        : nowIso,
+    updatedAt: nowIso
+  };
 
   props.setProperty('AUTH_USERS_JSON', JSON.stringify(usersMap));
 
@@ -109,7 +118,9 @@ function setupInitialSecurity() {
     props.setProperty('BRIEFING_PHOTO_FOLDER_ID', '');
   }
 
-  Logger.log('Setup keamanan selesai. Akun terdaftar: viewer (view), operator (input), admin (admin).');
+  Logger.log(
+    'Setup keamanan selesai. Akun awal aktif: admin (role: admin). Akun Inputer & Viewer dapat ditambahkan lewat menu Kelola User.'
+  );
 }
 
 function hashPassword(password, salt) {
@@ -229,6 +240,155 @@ function logoutUser(token) {
   return { ok: true };
 }
 
+function loadUsersMap(props) {
+  var usersRaw = props.getProperty('AUTH_USERS_JSON');
+  if (!usersRaw) return {};
+  try {
+    return JSON.parse(usersRaw) || {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function countAdmins(usersMap) {
+  var count = 0;
+  var keys = Object.keys(usersMap || {});
+  for (var i = 0; i < keys.length; i++) {
+    if (usersMap[keys[i]] && usersMap[keys[i]].role === 'admin') {
+      count++;
+    }
+  }
+  return count;
+}
+
+function formatUserList(usersMap) {
+  var list = [];
+  var keys = Object.keys(usersMap || {});
+  for (var i = 0; i < keys.length; i++) {
+    var acc = usersMap[keys[i]];
+    if (!acc) continue;
+    list.push({
+      username: acc.username,
+      role: acc.role,
+      createdAt: acc.createdAt || '',
+      updatedAt: acc.updatedAt || ''
+    });
+  }
+  list.sort(function (a, b) {
+    var rank = { admin: 0, input: 1, view: 2 };
+    var ra = rank[a.role] !== undefined ? rank[a.role] : 9;
+    var rb = rank[b.role] !== undefined ? rank[b.role] : 9;
+    if (ra !== rb) return ra - rb;
+    return String(a.username).localeCompare(String(b.username));
+  });
+  return list;
+}
+
+function listUsersAction() {
+  var props = PropertiesService.getScriptProperties();
+  var usersMap = loadUsersMap(props);
+  return {
+    ok: true,
+    users: formatUserList(usersMap)
+  };
+}
+
+function upsertUserAction(payload) {
+  var props = PropertiesService.getScriptProperties();
+  var salt = props.getProperty('AUTH_SALT');
+  if (!salt) {
+    return {
+      ok: false,
+      error: 'AUTH_SALT belum diinisialisasi. Jalankan setupInitialSecurity() terlebih dahulu.'
+    };
+  }
+
+  var rawUsername = String((payload && payload.username) || '').trim();
+  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(rawUsername)) {
+    return {
+      ok: false,
+      error: 'Username harus 3-32 karakter (huruf, angka, titik, garis bawah, atau hubung).'
+    };
+  }
+
+  var role = String((payload && payload.role) || '').trim().toLowerCase();
+  if (role !== 'admin' && role !== 'input' && role !== 'view') {
+    return { ok: false, error: 'Role tidak valid. Pilih Administrator, Inputer, atau Viewer.' };
+  }
+
+  var password = String((payload && payload.password) || '');
+  var usersMap = loadUsersMap(props);
+  var key = rawUsername.toLowerCase();
+  var existing = usersMap[key];
+  var isNew = Boolean(payload && payload.isNew);
+
+  if (isNew && existing) {
+    return { ok: false, error: 'Username "' + rawUsername + '" sudah terdaftar.' };
+  }
+
+  if (!existing && password.length < 6) {
+    return { ok: false, error: 'Password minimal 6 karakter untuk akun baru.' };
+  }
+
+  if (existing && password && password.length < 6) {
+    return { ok: false, error: 'Password baru minimal 6 karakter.' };
+  }
+
+  if (existing && existing.role === 'admin' && role !== 'admin' && countAdmins(usersMap) <= 1) {
+    return {
+      ok: false,
+      error: 'Tidak dapat menurunkan role Administrator terakhir.'
+    };
+  }
+
+  var nowIso = new Date().toISOString();
+  usersMap[key] = {
+    username: existing ? existing.username : rawUsername,
+    role: role,
+    hash: password ? hashPassword(password, salt) : existing.hash,
+    createdAt: existing && existing.createdAt ? existing.createdAt : nowIso,
+    updatedAt: nowIso
+  };
+
+  props.setProperty('AUTH_USERS_JSON', JSON.stringify(usersMap));
+
+  return {
+    ok: true,
+    users: formatUserList(usersMap)
+  };
+}
+
+function deleteUserAction(payload, actorUsername) {
+  var props = PropertiesService.getScriptProperties();
+  var rawUsername = String((payload && payload.username) || '').trim();
+  var key = rawUsername.toLowerCase();
+  if (!key) {
+    return { ok: false, error: 'Username target wajib diisi.' };
+  }
+
+  if (key === String(actorUsername || '').trim().toLowerCase()) {
+    return { ok: false, error: 'Tidak dapat menghapus akun Anda yang sedang login.' };
+  }
+
+  var usersMap = loadUsersMap(props);
+  var target = usersMap[key];
+  if (!target) {
+    return { ok: false, error: 'Akun tidak ditemukan.' };
+  }
+
+  if (target.role === 'admin' && countAdmins(usersMap) <= 1) {
+    return { ok: false, error: 'Tidak dapat menghapus Administrator terakhir.' };
+  }
+
+  delete usersMap[key];
+  props.setProperty('AUTH_USERS_JSON', JSON.stringify(usersMap));
+
+  return {
+    ok: true,
+    users: formatUserList(usersMap)
+  };
+}
+
 function jsonResponse(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
@@ -270,7 +430,7 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.0',
+        version: '2.1',
         spreadsheet: ss.getName(),
         tabs: {
           overtime: otSheet ? Math.max(0, otSheet.getLastRow() - 1) : 0,
@@ -355,8 +515,38 @@ function doPost(e) {
       });
     }
 
+    if (action === 'listUsers') {
+      var uListAuth = verifySession(payload.token, ['admin']);
+      if (!uListAuth.ok) return jsonResponse(uListAuth);
+      return jsonResponse(listUsersAction());
+    }
+
+    if (action === 'upsertUser') {
+      var uUpsertAuth = verifySession(payload.token, ['admin']);
+      if (!uUpsertAuth.ok) return jsonResponse(uUpsertAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      return jsonResponse(upsertUserAction(payload));
+    }
+
+    if (action === 'deleteUser') {
+      var uDelAuth = verifySession(payload.token, ['admin']);
+      if (!uDelAuth.ok) return jsonResponse(uDelAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      return jsonResponse(deleteUserAction(payload, uDelAuth.session.username));
+    }
+
     if (action === 'deleteOvertime') {
-      var dAuth = verifySession(payload.token, ['input', 'admin']);
+      var dAuth = verifySession(payload.token, ['admin']);
       if (!dAuth.ok) return jsonResponse(dAuth);
 
       lock = LockService.getScriptLock();
@@ -370,6 +560,45 @@ function doPost(e) {
       return jsonResponse({
         ok: true,
         deleted: deletedCount,
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'updateRecord') {
+      var updAuth = verifySession(payload.token, ['admin']);
+      if (!updAuth.ok) return jsonResponse(updAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      var ssUpd = SpreadsheetApp.getActiveSpreadsheet();
+      var updResult = updateRecordInSheets(ssUpd, payload, updAuth.session.username);
+
+      return jsonResponse({
+        ok: updResult.updated > 0,
+        updated: updResult.updated,
+        error: updResult.updated > 0 ? undefined : 'Baris data yang akan diubah tidak ditemukan di Google Sheet.',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'deleteRecord') {
+      var delRecAuth = verifySession(payload.token, ['admin']);
+      if (!delRecAuth.ok) return jsonResponse(delRecAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      var ssDelRec = SpreadsheetApp.getActiveSpreadsheet();
+      var deletedRecCount = deleteRecordInSheets(ssDelRec, payload);
+
+      return jsonResponse({
+        ok: true,
+        deleted: deletedRecCount,
         timestamp: new Date().toISOString()
       });
     }
@@ -600,6 +829,416 @@ function deleteMatchingOvertimeRows(ss, target) {
   }
 
   return deleted;
+}
+
+function textPrefix(val, len) {
+  return String(val || '').trim().slice(0, len || 80);
+}
+
+function updateRecordInSheets(ss, payload, actorUsername) {
+  var tipe = String((payload && payload.tipe) || '').toLowerCase().trim();
+  var targetId = String((payload && payload.id) || '').trim();
+  var orig = (payload && payload.original) || {};
+  var rec = (payload && payload.record) || {};
+  var nowIso = new Date().toISOString();
+  var updated = 0;
+
+  if (tipe === 'overtime') {
+    var otSheet = ss.getSheetByName(TAB_OVERTIME);
+    var recId = targetId || Utilities.getUuid().slice(0, 12);
+    if (otSheet && otSheet.getLastRow() > 1) {
+      var otVals = otSheet.getDataRange().getValues();
+      for (var r = 1; r < otVals.length; r++) {
+        var row = otVals[r];
+        var rowId = String(row[0] || '').trim();
+        var rowDate = formatCellDate(row[2]);
+        var rowNama = normalizeStr(row[3]);
+        var rowShift = normalizeStr(row[4]);
+        var rowDurasi = Number(row[6] || 0);
+
+        var matchById = targetId && rowId && rowId === targetId;
+        var matchComp =
+          normalizeStr(orig.nama) &&
+          rowNama === normalizeStr(orig.nama) &&
+          (!orig.tanggal || rowDate === String(orig.tanggal).trim()) &&
+          (!orig.shiftCode || rowShift === normalizeStr(orig.shiftCode)) &&
+          Math.abs(rowDurasi - Number(orig.durasi || 0)) < 0.01;
+
+        if (matchById || matchComp) {
+          recId = rowId || recId;
+          otSheet.getRange(r + 1, 1, 1, 11).setValues([[
+            recId,
+            'overtime',
+            rec.tanggal || '',
+            String(rec.nama || '').toUpperCase(),
+            String(rec.shiftCode || 'REG').toUpperCase(),
+            rec.shiftTime || '',
+            Number(rec.durasi) || 0,
+            rec.reasonCategory || 'Lain Lain',
+            rec.reasonDetail || '',
+            row[9] || nowIso,
+            actorUsername || row[10] || ''
+          ]]);
+          updated++;
+          break;
+        }
+      }
+    }
+
+    var mainOtSheet = ss.getSheets()[0];
+    if (mainOtSheet && mainOtSheet.getLastRow() > 1) {
+      var mOtVals = mainOtSheet.getDataRange().getValues();
+      for (var m = 1; m < mOtVals.length; m++) {
+        var mRow = mOtVals[m];
+        var mTipe = String(mRow[0] || '').trim().toLowerCase();
+        if (mTipe !== 'overtime' && mTipe !== 'ot' && mTipe !== 'lembur') continue;
+
+        var mDate = formatCellDate(mRow[1]);
+        var mNama = normalizeStr(mRow[2]);
+        var mShift = normalizeStr(mRow[3]);
+        var mDurasi = Number(mRow[5] || 0);
+        var mId = String(mRow[8] || '').trim();
+
+        var mMatchId = targetId && mId && mId === targetId;
+        var mMatchComp =
+          normalizeStr(orig.nama) &&
+          mNama === normalizeStr(orig.nama) &&
+          (!orig.tanggal || mDate === String(orig.tanggal).trim()) &&
+          (!orig.shiftCode || mShift === normalizeStr(orig.shiftCode)) &&
+          Math.abs(mDurasi - Number(orig.durasi || 0)) < 0.01;
+
+        if (mMatchId || mMatchComp) {
+          mainOtSheet.getRange(m + 1, 1, 1, 9).setValues([[
+            'overtime',
+            rec.tanggal || '',
+            String(rec.nama || '').toUpperCase(),
+            String(rec.shiftCode || 'REG').toUpperCase(),
+            rec.shiftTime || '',
+            Number(rec.durasi) || 0,
+            rec.reasonCategory || 'Lain Lain',
+            rec.reasonDetail || '',
+            recId
+          ]]);
+          updated++;
+          break;
+        }
+      }
+    }
+    return { updated: updated };
+  }
+
+  if (tipe === 'briefing') {
+    var brSheet = ss.getSheetByName(TAB_BRIEFING);
+    var brRecId = targetId || Utilities.getUuid().slice(0, 12);
+    var finalFotoUrl = '';
+    if (rec.fotoBase64) {
+      finalFotoUrl = saveBriefingPhoto(rec, brRecId);
+    } else if (rec.clearPhoto) {
+      finalFotoUrl = '';
+    } else {
+      finalFotoUrl = String(rec.fotoUrl || '');
+    }
+
+    if (brSheet && brSheet.getLastRow() > 1) {
+      var brVals = brSheet.getDataRange().getValues();
+      for (var b = 1; b < brVals.length; b++) {
+        var bRow = brVals[b];
+        var bId = String(bRow[0] || '').trim();
+        var bDate = formatCellDate(bRow[2]);
+        var bKat = normalizeStr(bRow[3]);
+        var bMat = textPrefix(bRow[4], 60);
+        var bPic = normalizeStr(bRow[5]);
+
+        var bMatchId = targetId && bId && bId === targetId;
+        var bMatchComp =
+          (!orig.tanggal || bDate === String(orig.tanggal).trim()) &&
+          (!orig.kategori || bKat === normalizeStr(orig.kategori)) &&
+          (!orig.pic || bPic === normalizeStr(orig.pic)) &&
+          (!orig.materi || bMat === textPrefix(orig.materi, 60));
+
+        if (bMatchId || bMatchComp) {
+          brRecId = bId || brRecId;
+          if (!rec.fotoBase64 && !rec.clearPhoto && !finalFotoUrl) {
+            finalFotoUrl = String(bRow[6] || '');
+          }
+          brSheet.getRange(b + 1, 1, 1, 9).setValues([[
+            brRecId,
+            'briefing',
+            rec.tanggal || '',
+            rec.kategori || 'Lain Lain',
+            rec.materi || '',
+            String(rec.pic || '').toUpperCase(),
+            finalFotoUrl,
+            bRow[7] || nowIso,
+            actorUsername || bRow[8] || ''
+          ]]);
+          updated++;
+          break;
+        }
+      }
+    }
+
+    var mainBrSheet = ss.getSheets()[0];
+    if (mainBrSheet && mainBrSheet.getLastRow() > 1) {
+      var mBrVals = mainBrSheet.getDataRange().getValues();
+      for (var mb = 1; mb < mBrVals.length; mb++) {
+        var mbRow = mBrVals[mb];
+        var mbTipe = String(mbRow[0] || '').trim().toLowerCase();
+        if (mbTipe !== 'briefing' && mbTipe !== 'brief') continue;
+
+        var mbDate = formatCellDate(mbRow[1]);
+        var mbKat = normalizeStr(mbRow[2]);
+        var mbMat = textPrefix(mbRow[3], 60);
+        var mbPic = normalizeStr(mbRow[4]);
+        var mbId = String(mbRow[8] || '').trim();
+
+        var mbMatchId = targetId && mbId && mbId === targetId;
+        var mbMatchComp =
+          (!orig.tanggal || mbDate === String(orig.tanggal).trim()) &&
+          (!orig.kategori || mbKat === normalizeStr(orig.kategori)) &&
+          (!orig.pic || mbPic === normalizeStr(orig.pic)) &&
+          (!orig.materi || mbMat === textPrefix(orig.materi, 60));
+
+        if (mbMatchId || mbMatchComp) {
+          mainBrSheet.getRange(mb + 1, 1, 1, 9).setValues([[
+            'briefing',
+            rec.tanggal || '',
+            rec.kategori || 'Lain Lain',
+            rec.materi || '',
+            String(rec.pic || '').toUpperCase(),
+            '',
+            '',
+            '',
+            finalFotoUrl || brRecId
+          ]]);
+          updated++;
+          break;
+        }
+      }
+    }
+    return { updated: updated };
+  }
+
+  if (tipe === 'issue' || tipe === 'gangguan') {
+    var isSheet = ss.getSheetByName(TAB_ISSUE);
+    var isRecId = targetId || Utilities.getUuid().slice(0, 12);
+    if (isSheet && isSheet.getLastRow() > 1) {
+      var isVals = isSheet.getDataRange().getValues();
+      for (var k = 1; k < isVals.length; k++) {
+        var gRow = isVals[k];
+        var gId = String(gRow[0] || '').trim();
+        var gDate = formatCellDate(gRow[2]);
+        var gApp = normalizeStr(gRow[3]);
+        var gDt = parseInt(gRow[5], 10) || 0;
+
+        var gMatchId = targetId && gId && gId === targetId;
+        var gMatchComp =
+          (!orig.tanggal || gDate === String(orig.tanggal).trim()) &&
+          (!orig.aplikasi || gApp === normalizeStr(orig.aplikasi)) &&
+          Math.abs(gDt - (parseInt(orig.downtime, 10) || 0)) === 0;
+
+        if (gMatchId || gMatchComp) {
+          isRecId = gId || isRecId;
+          isSheet.getRange(k + 1, 1, 1, 9).setValues([[
+            isRecId,
+            'issue',
+            rec.tanggal || '',
+            String(rec.aplikasi || '').toUpperCase(),
+            rec.jamMulai || '00:00',
+            parseInt(rec.downtime, 10) || 0,
+            rec.rootCause || '',
+            gRow[7] || nowIso,
+            actorUsername || gRow[8] || ''
+          ]]);
+          updated++;
+          break;
+        }
+      }
+    }
+
+    var mainIsSheet = ss.getSheets()[0];
+    if (mainIsSheet && mainIsSheet.getLastRow() > 1) {
+      var mIsVals = mainIsSheet.getDataRange().getValues();
+      for (var mi = 1; mi < mIsVals.length; mi++) {
+        var miRow = mIsVals[mi];
+        var miTipe = String(miRow[0] || '').trim().toLowerCase();
+        if (miTipe !== 'issue' && miTipe !== 'gangguan' && miTipe !== 'downtime') continue;
+
+        var miDate = formatCellDate(miRow[1]);
+        var miApp = normalizeStr(miRow[2]);
+        var miDt = parseInt(miRow[4], 10) || 0;
+        var miId = String(miRow[8] || '').trim();
+
+        var miMatchId = targetId && miId && miId === targetId;
+        var miMatchComp =
+          (!orig.tanggal || miDate === String(orig.tanggal).trim()) &&
+          (!orig.aplikasi || miApp === normalizeStr(orig.aplikasi)) &&
+          Math.abs(miDt - (parseInt(orig.downtime, 10) || 0)) === 0;
+
+        if (miMatchId || miMatchComp) {
+          mainIsSheet.getRange(mi + 1, 1, 1, 9).setValues([[
+            'issue',
+            rec.tanggal || '',
+            String(rec.aplikasi || '').toUpperCase(),
+            rec.jamMulai || '00:00',
+            parseInt(rec.downtime, 10) || 0,
+            '',
+            '',
+            rec.rootCause || '',
+            isRecId
+          ]]);
+          updated++;
+          break;
+        }
+      }
+    }
+    return { updated: updated };
+  }
+
+  return { updated: 0 };
+}
+
+function deleteMatchingBriefingRows(ss, target) {
+  var targetId = String(target.id || '').trim();
+  var targetDate = String(target.tanggal || target.isoDate || '').trim();
+  var targetKat = normalizeStr(target.kategori);
+  var targetPic = normalizeStr(target.pic);
+  var targetMat = textPrefix(target.materi, 60);
+  var deleted = 0;
+
+  var brSheet = ss.getSheetByName(TAB_BRIEFING);
+  if (brSheet && brSheet.getLastRow() > 1) {
+    var brVals = brSheet.getDataRange().getValues();
+    for (var r = brVals.length - 1; r >= 1; r--) {
+      var row = brVals[r];
+      var rowId = String(row[0] || '').trim();
+      var rowDate = formatCellDate(row[2]);
+      var rowKat = normalizeStr(row[3]);
+      var rowMat = textPrefix(row[4], 60);
+      var rowPic = normalizeStr(row[5]);
+
+      var matchId = targetId && rowId && rowId === targetId;
+      var matchComp =
+        (!targetDate || rowDate === targetDate) &&
+        (!targetKat || rowKat === targetKat) &&
+        (!targetPic || rowPic === targetPic) &&
+        (!targetMat || rowMat === targetMat);
+
+      if (matchId || matchComp) {
+        brSheet.deleteRow(r + 1);
+        deleted++;
+      }
+    }
+  }
+
+  var mainSheet = ss.getSheets()[0];
+  if (mainSheet && mainSheet.getLastRow() > 1) {
+    var mVals = mainSheet.getDataRange().getValues();
+    for (var m = mVals.length - 1; m >= 1; m--) {
+      var mRow = mVals[m];
+      var tipe = String(mRow[0] || '').trim().toLowerCase();
+      if (tipe !== 'briefing' && tipe !== 'brief') continue;
+
+      var mDate = formatCellDate(mRow[1]);
+      var mKat = normalizeStr(mRow[2]);
+      var mMat = textPrefix(mRow[3], 60);
+      var mPic = normalizeStr(mRow[4]);
+      var mId = String(mRow[8] || '').trim();
+
+      var mMatchId = targetId && mId && mId === targetId;
+      var mMatchComp =
+        (!targetDate || mDate === targetDate) &&
+        (!targetKat || mKat === targetKat) &&
+        (!targetPic || mPic === targetPic) &&
+        (!targetMat || mMat === targetMat);
+
+      if (mMatchId || mMatchComp) {
+        mainSheet.deleteRow(m + 1);
+        deleted++;
+      }
+    }
+  }
+
+  return deleted;
+}
+
+function deleteMatchingIssueRows(ss, target) {
+  var targetId = String(target.id || '').trim();
+  var targetDate = String(target.tanggal || target.isoDate || '').trim();
+  var targetApp = normalizeStr(target.aplikasi);
+  var targetDt = parseInt(target.downtime, 10) || 0;
+  var targetRoot = textPrefix(target.rootCause, 60);
+  var deleted = 0;
+
+  var isSheet = ss.getSheetByName(TAB_ISSUE);
+  if (isSheet && isSheet.getLastRow() > 1) {
+    var isVals = isSheet.getDataRange().getValues();
+    for (var r = isVals.length - 1; r >= 1; r--) {
+      var row = isVals[r];
+      var rowId = String(row[0] || '').trim();
+      var rowDate = formatCellDate(row[2]);
+      var rowApp = normalizeStr(row[3]);
+      var rowDt = parseInt(row[5], 10) || 0;
+      var rowRoot = textPrefix(row[6], 60);
+
+      var matchId = targetId && rowId && rowId === targetId;
+      var matchComp =
+        (!targetDate || rowDate === targetDate) &&
+        (!targetApp || rowApp === targetApp) &&
+        rowDt === targetDt &&
+        (!targetRoot || rowRoot === targetRoot);
+
+      if (matchId || matchComp) {
+        isSheet.deleteRow(r + 1);
+        deleted++;
+      }
+    }
+  }
+
+  var mainSheet = ss.getSheets()[0];
+  if (mainSheet && mainSheet.getLastRow() > 1) {
+    var mVals = mainSheet.getDataRange().getValues();
+    for (var m = mVals.length - 1; m >= 1; m--) {
+      var mRow = mVals[m];
+      var tipe = String(mRow[0] || '').trim().toLowerCase();
+      if (tipe !== 'issue' && tipe !== 'gangguan' && tipe !== 'downtime') continue;
+
+      var mDate = formatCellDate(mRow[1]);
+      var mApp = normalizeStr(mRow[2]);
+      var mDt = parseInt(mRow[4], 10) || 0;
+      var mRoot = textPrefix(mRow[7], 60);
+      var mId = String(mRow[8] || '').trim();
+
+      var mMatchId = targetId && mId && mId === targetId;
+      var mMatchComp =
+        (!targetDate || mDate === targetDate) &&
+        (!targetApp || mApp === targetApp) &&
+        mDt === targetDt &&
+        (!targetRoot || mRoot === targetRoot);
+
+      if (mMatchId || mMatchComp) {
+        mainSheet.deleteRow(m + 1);
+        deleted++;
+      }
+    }
+  }
+
+  return deleted;
+}
+
+function deleteRecordInSheets(ss, payload) {
+  var tipe = String((payload && payload.tipe) || '').toLowerCase().trim();
+  var target = (payload && payload.target) || {};
+  if (tipe === 'overtime') {
+    return deleteMatchingOvertimeRows(ss, target);
+  }
+  if (tipe === 'briefing') {
+    return deleteMatchingBriefingRows(ss, target);
+  }
+  if (tipe === 'issue' || tipe === 'gangguan') {
+    return deleteMatchingIssueRows(ss, target);
+  }
+  return 0;
 }
 
 function readAllDashboardData(ss) {

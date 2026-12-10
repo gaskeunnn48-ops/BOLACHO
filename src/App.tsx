@@ -10,12 +10,14 @@ import { OvertimeSection } from './components/OvertimeSection';
 import { BriefingPreviewModal } from './components/modals/BriefingPreviewModal';
 import { ConfigModal } from './components/modals/ConfigModal';
 import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
+import { EditRecordModal } from './components/modals/EditRecordModal';
 import { InputDataModal, type InputTab } from './components/modals/InputDataModal';
 import { ToastContainer } from './components/modals/ToastContainer';
+import { UserManagementModal } from './components/modals/UserManagementModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DashboardProvider, useDashboard } from './context/DashboardContext';
 import { ToastProvider } from './context/ToastContext';
-import type { BriefingRecord, OvertimeRecord } from './types/dashboard';
+import type { BriefingRecord, DeleteTarget, EditTarget } from './types/dashboard';
 import { filterDatasetByPeriod } from './utils/analytics';
 
 const TAB_ORDER: Record<DashboardTab, number> = {
@@ -26,16 +28,18 @@ const TAB_ORDER: Record<DashboardTab, number> = {
 
 function DashboardShell() {
   const { session } = useAuth();
-  const { dataset, selectedPeriod, selectedDate, deleteOvertimeRow } =
+  const { dataset, selectedPeriod, selectedDate, updateRecord, deleteRecord } =
     useDashboard();
 
   const [activeTab, setActiveTab] = useState<DashboardTab>('briefing');
   const [tabDirection, setTabDirection] = useState<'right' | 'left'>('right');
   const [inputModalOpen, setInputModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
+  const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [previewBriefing, setPreviewBriefing] =
     useState<BriefingRecord | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<OvertimeRecord | null>(null);
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
   const tabBarRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<DashboardTab, HTMLButtonElement | null>>({
@@ -121,6 +125,7 @@ function DashboardShell() {
           <Header
             onOpenInputModal={() => setInputModalOpen(true)}
             onOpenConfigModal={() => setConfigModalOpen(true)}
+            onOpenUsersModal={() => setUsersModalOpen(true)}
           />
 
           <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-6 lg:px-8 pb-7 space-y-3.5">
@@ -194,12 +199,36 @@ function DashboardShell() {
               }
             >
               {activeTab === 'briefing' && (
-                <BriefingSection onPreviewBriefing={setPreviewBriefing} />
+                <BriefingSection
+                  onPreviewBriefing={setPreviewBriefing}
+                  onEditBriefing={(record) =>
+                    setEditTarget({ tipe: 'briefing', record })
+                  }
+                  onDeleteBriefing={(record) =>
+                    setDeleteTarget({ tipe: 'briefing', record })
+                  }
+                />
               )}
               {activeTab === 'overtime' && (
-                <OvertimeSection onRequestDeleteRow={setDeleteTarget} />
+                <OvertimeSection
+                  onEditRow={(record) =>
+                    setEditTarget({ tipe: 'overtime', record })
+                  }
+                  onRequestDeleteRow={(record) =>
+                    setDeleteTarget({ tipe: 'overtime', record })
+                  }
+                />
               )}
-              {activeTab === 'issue' && <IssuesSection />}
+              {activeTab === 'issue' && (
+                <IssuesSection
+                  onEditIssue={(record) =>
+                    setEditTarget({ tipe: 'issue', record })
+                  }
+                  onDeleteIssue={(record) =>
+                    setDeleteTarget({ tipe: 'issue', record })
+                  }
+                />
+              )}
             </div>
           </main>
 
@@ -222,10 +251,19 @@ function DashboardShell() {
         record={previewBriefing}
         onClose={() => setPreviewBriefing(null)}
       />
+      <EditRecordModal
+        target={editTarget}
+        onClose={() => setEditTarget(null)}
+        onSubmit={updateRecord}
+      />
       <DeleteConfirmModal
         target={deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={deleteOvertimeRow}
+        onConfirm={deleteRecord}
+      />
+      <UserManagementModal
+        open={usersModalOpen}
+        onClose={() => setUsersModalOpen(false)}
       />
       <ToastContainer />
     </>

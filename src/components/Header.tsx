@@ -9,7 +9,9 @@ import {
   RefreshCw,
   Settings,
   Upload,
+  Users,
 } from 'lucide-react';
+import { ROLE_LABELS } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
@@ -20,9 +22,14 @@ import { PeriodCalendarPicker } from './PeriodCalendarPicker';
 interface HeaderProps {
   onOpenInputModal: () => void;
   onOpenConfigModal: () => void;
+  onOpenUsersModal: () => void;
 }
 
-export function Header({ onOpenInputModal, onOpenConfigModal }: HeaderProps) {
+export function Header({
+  onOpenInputModal,
+  onOpenConfigModal,
+  onOpenUsersModal,
+}: HeaderProps) {
   const { session, canInput, isAdmin, logout } = useAuth();
   const {
     config,
@@ -76,12 +83,7 @@ export function Header({ onOpenInputModal, onOpenConfigModal }: HeaderProps) {
     window.open(config.spreadsheetUrl, '_blank', 'noopener,noreferrer');
   };
 
-  const roleDisplayName =
-    session?.role === 'admin'
-      ? 'Admin'
-      : session?.role === 'input'
-      ? 'Operator'
-      : 'Viewer';
+  const roleDisplayName = session?.role ? ROLE_LABELS[session.role] : 'Viewer';
 
   const avatarInitial = (session?.username || roleDisplayName).charAt(0).toUpperCase();
 
@@ -206,7 +208,7 @@ export function Header({ onOpenInputModal, onOpenConfigModal }: HeaderProps) {
                     {session?.username}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Role: <span className="font-semibold uppercase">{session?.role}</span> •{' '}
+                    Role: <span className="font-semibold">{roleDisplayName}</span> •{' '}
                     {config.dataMode === 'demo'
                       ? 'Demo Lokal'
                       : config.dataMode === 'live-csv'
@@ -216,14 +218,27 @@ export function Header({ onOpenInputModal, onOpenConfigModal }: HeaderProps) {
                 </div>
 
                 {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={handleOpenSpreadsheet}
-                    className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
-                    Buka Database Spreadsheet
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenUsersModal();
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
+                    >
+                      <Users className="w-3.5 h-3.5 text-[#2563EB]" />
+                      Kelola User
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenSpreadsheet}
+                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
+                      Buka Database Spreadsheet
+                    </button>
+                  </>
                 )}
 
                 <button

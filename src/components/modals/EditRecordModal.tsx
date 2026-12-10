@@ -1,0 +1,510 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Clock3,
+  ImagePlus,
+  Megaphone,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  EditTarget,
+  ShiftCode,
+  UpdateRecordPayload,
+} from '../../types/dashboard';
+import { useDashboard } from '../../context/DashboardContext';
+import { useToast } from '../../context/ToastContext';
+import { resizeImageFileToDataUrl } from '../../utils/imageResize';
+import {
+  BRIEFING_CATEGORIES,
+  calculateOtSchedule,
+  ISSUE_APPS,
+  REASON_CATEGORIES,
+  SELECTABLE_SHIFTS,
+  SHIFT_CATALOG,
+} from '../../utils/shifts';
+import { BolaLogo } from '../BolaLogo';
+
+interface EditRecordModalProps {
+  target: EditTarget | null;
+  onClose: () => void;
+  onSubmit: (payload: UpdateRecordPayload) => Promise<void>;
+}
+
+export function EditRecordModal({
+  target,
+  onClose,
+  onSubmit,
+}: EditRecordModalProps) {
+  const { customLogo } = useDashboard();
+  const { showToast } = useToast();
+  const [saving, setSaving] = useState(false);
+
+  // Overtime state
+  const [otDate, setOtDate] = useState('');
+  const [otNama, setOtNama] = useState('');
+  const [otShift, setOtShift] = useState<ShiftCode>('FAG');
+  const [otDurasi, setOtDurasi] = useState('2');
+  const [otSchedule, setOtSchedule] = useState('');
+  const [otReasonCat, setOtReasonCat] = useState<string>(REASON_CATEGORIES[0]);
+  const [otReasonDetail, setOtReasonDetail] = useState('');
+
+  // Briefing state
+  const [brDate, setBrDate] = useState('');
+  const [brPic, setBrPic] = useState('');
+  const [brKategori, setBrKategori] = useState<string>(BRIEFING_CATEGORIES[0]);
+  const [brMateri, setBrMateri] = useState('');
+  const [brClearPhoto, setBrClearPhoto] = useState(false);
+  const [brNewPhoto, setBrNewPhoto] = useState<{
+    dataUrl: string;
+    fileName: string;
+    mimeType: string;
+  } | null>(null);
+
+  // Issue state
+  const [isDate, setIsDate] = useState('');
+  const [isJamMulai, setIsJamMulai] = useState('09:00');
+  const [isAplikasi, setIsAplikasi] = useState<string>(ISSUE_APPS[0]);
+  const [isDowntime, setIsDowntime] = useState('15');
+  const [isRootCause, setIsRootCause] = useState('');
+
+  useEffect(() => {
+    if (!target) return;
+    if (target.tipe === 'overtime') {
+      const r = target.record;
+      setOtDate(r.isoDate);
+      setOtNama(r.nama);
+      setOtShift(r.shiftCode);
+      setOtDurasi(String(r.durasi));
+      setOtSchedule(r.shiftTime);
+      setOtReasonCat(r.reasonCategory);
+      setOtReasonDetail(r.reasonDetail);
+    } else if (target.tipe === 'briefing') {
+      const r = target.record;
+      setBrDate(r.isoDate);
+      setBrPic(r.pic);
+      setBrKategori(r.kategori);
+      setBrMateri(r.materi);
+      setBrClearPhoto(false);
+      setBrNewPhoto(null);
+    } else {
+      const r = target.record;
+      setIsDate(r.isoDate);
+      setIsJamMulai(r.jamMulai);
+      setIsAplikasi(r.aplikasi);
+      setIsDowntime(String(r.downtime));
+      setIsRootCause(r.rootCause);
+    }
+  }, [target]);
+
+  if (!target) return null;
+
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const resized = await resizeImageFileToDataUrl(file, 1024, 0.82);
+      setBrNewPhoto(resized);
+      setBrClearPhoto(false);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memproses foto briefing.',
+        'error'
+      );
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      if (target.tipe === 'overtime') {
+        const dur = parseFloat(otDurasi);
+        if (!otDate || !otNama.trim() || !Number.isFinite(dur) || dur <= 0) {
+          showToast('Tanggal, nama personel, dan durasi > 0 wajib diisi.', 'error');
+          return;
+        }
+        await onSubmit({
+          tipe: 'overtime',
+          original: target.record,
+          updated: {
+            tanggal: otDate,
+            nama: otNama.trim().toUpperCase(),
+            shiftCode: otShift,
+            shiftTime:
+              otSchedule.trim() || calculateOtSchedule(otShift, dur),
+            durasi: dur,
+            reasonCategory: otReasonCat,
+            reasonDetail: otReasonDetail.trim(),
+          },
+        });
+      } else if (target.tipe === 'briefing') {
+        if (!brDate || !brMateri.trim()) {
+          showToast('Tanggal dan materi briefing wajib diisi.', 'error');
+          return;
+        }
+        await onSubmit({
+          tipe: 'briefing',
+          original: target.record,
+          updated: {
+            tanggal: brDate,
+            kategori: brKategori,
+            materi: brMateri.trim(),
+            pic: brPic.trim().toUpperCase() || 'CHO TEAM',
+            fotoUrl: brClearPhoto ? '' : target.record.fotoUrl,
+            fotoBase64: brNewPhoto?.dataUrl,
+            fotoFileName: brNewPhoto?.fileName,
+            fotoMimeType: brNewPhoto?.mimeType,
+            clearPhoto: brClearPhoto,
+          },
+        });
+      } else {
+        const dt = parseInt(isDowntime, 10);
+        if (!isDate || !isAplikasi.trim() || !Number.isFinite(dt) || dt < 0) {
+          showToast('Tanggal, aplikasi, dan durasi downtime wajib diisi.', 'error');
+          return;
+        }
+        await onSubmit({
+          tipe: 'issue',
+          original: target.record,
+          updated: {
+            tanggal: isDate,
+            aplikasi: isAplikasi.trim().toUpperCase(),
+            jamMulai: isJamMulai || '00:00',
+            downtime: dt,
+            rootCause: isRootCause.trim(),
+          },
+        });
+      }
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const titleMap = {
+    overtime: 'Edit Data Overtime',
+    briefing: 'Edit Materi Briefing',
+    issue: 'Edit Log Gangguan Aplikasi',
+  };
+
+  const Icon =
+    target.tipe === 'overtime'
+      ? Clock3
+      : target.tipe === 'briefing'
+      ? Megaphone
+      : AlertTriangle;
+
+  const existingBriefingPhoto =
+    target.tipe === 'briefing' && !brClearPhoto
+      ? brNewPhoto?.dataUrl || target.record.fotoUrl
+      : brNewPhoto?.dataUrl;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#091836]/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+      <div className="bg-white rounded-3xl border border-[#DCE6F5] shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92vh]">
+        <div className="bola-hero px-5 py-3.5 text-white flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <BolaLogo size="sm" customLogo={customLogo} />
+            <div>
+              <div className="flex items-center gap-1.5">
+                <Icon className="w-4 h-4 text-blue-200" />
+                <h3 className="font-extrabold text-sm">{titleMap[target.tipe]}</h3>
+              </div>
+              <p className="text-[11px] text-blue-100/85">
+                Perubahan akan langsung disinkronkan ke Google Sheet
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Tutup form edit"
+            onClick={onClose}
+            className="p-1.5 rounded-full text-blue-100 hover:text-white hover:bg-white/15 transition"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-3.5 text-xs">
+          {target.tipe === 'overtime' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Tanggal overtime</label>
+                  <input
+                    type="date"
+                    value={otDate}
+                    onChange={(e) => setOtDate(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Nama personel CHO</label>
+                  <input
+                    type="text"
+                    value={otNama}
+                    onChange={(e) => setOtNama(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white uppercase focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Shift</label>
+                  <select
+                    value={otShift}
+                    onChange={(e) => {
+                      const nextShift = e.target.value as ShiftCode;
+                      setOtShift(nextShift);
+                      setOtSchedule(
+                        calculateOtSchedule(nextShift, parseFloat(otDurasi) || 0)
+                      );
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  >
+                    {SELECTABLE_SHIFTS.map((code) => (
+                      <option key={code} value={code}>
+                        {SHIFT_CATALOG[code].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Durasi (jam)</label>
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    value={otDurasi}
+                    onChange={(e) => {
+                      setOtDurasi(e.target.value);
+                      const d = parseFloat(e.target.value);
+                      if (Number.isFinite(d) && d > 0) {
+                        setOtSchedule(calculateOtSchedule(otShift, d));
+                      }
+                    }}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Jadwal OT</label>
+                  <input
+                    type="text"
+                    value={otSchedule}
+                    onChange={(e) => setOtSchedule(e.target.value)}
+                    placeholder="16:00 - 18:00"
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Kategori Reason Overtime</label>
+                  <select
+                    value={otReasonCat}
+                    onChange={(e) => setOtReasonCat(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  >
+                    {REASON_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Detail Reason Overtime</label>
+                  <input
+                    type="text"
+                    value={otReasonDetail}
+                    onChange={(e) => setOtReasonDetail(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {target.tipe === 'briefing' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Tanggal briefing</label>
+                  <input
+                    type="date"
+                    value={brDate}
+                    onChange={(e) => setBrDate(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">PIC penyampai</label>
+                  <input
+                    type="text"
+                    value={brPic}
+                    onChange={(e) => setBrPic(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white uppercase focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F1F3D] mb-1">Kategori materi</label>
+                <select
+                  value={brKategori}
+                  onChange={(e) => setBrKategori(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                >
+                  {BRIEFING_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F1F3D] mb-1">Materi / poin briefing</label>
+                <textarea
+                  rows={6}
+                  value={brMateri}
+                  onChange={(e) => setBrMateri(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none leading-relaxed"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F1F3D] mb-1">Foto dokumentasi (opsional)</label>
+                {existingBriefingPhoto && (
+                  <div className="mb-2 flex items-center justify-between gap-2 p-2 rounded-xl bg-[#EDF4FE] border border-[#DCE6F5]">
+                    <img
+                      src={existingBriefingPhoto}
+                      alt="Lampiran briefing"
+                      className="h-14 w-20 rounded-lg object-cover border border-white shadow-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBrNewPhoto(null);
+                        setBrClearPhoto(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 text-[11px] font-bold"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Hapus foto
+                    </button>
+                  </div>
+                )}
+                <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EDF4FE] text-[#1D4ED8] font-semibold cursor-pointer transition">
+                  <ImagePlus className="w-4 h-4" />
+                  <span>{existingBriefingPhoto ? 'Ganti foto dokumentasi' : 'Unggah foto dokumentasi'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoChange}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </>
+          )}
+
+          {target.tipe === 'issue' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Tanggal kejadian</label>
+                  <input
+                    type="date"
+                    value={isDate}
+                    onChange={(e) => setIsDate(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Jam mulai</label>
+                  <input
+                    type="time"
+                    value={isJamMulai}
+                    onChange={(e) => setIsJamMulai(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Aplikasi / sistem</label>
+                  <select
+                    value={ISSUE_APPS.includes(isAplikasi as (typeof ISSUE_APPS)[number]) ? isAplikasi : ISSUE_APPS[0]}
+                    onChange={(e) => setIsAplikasi(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  >
+                    {ISSUE_APPS.map((app) => (
+                      <option key={app} value={app}>
+                        {app}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Durasi downtime (menit)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={isDowntime}
+                    onChange={(e) => setIsDowntime(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F1F3D] mb-1">Root cause &amp; dampak</label>
+                <textarea
+                  rows={4}
+                  value={isRootCause}
+                  onChange={(e) => setIsRootCause(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none leading-relaxed"
+                />
+              </div>
+            </>
+          )}
+
+          <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="px-4 py-1.5 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 font-bold text-slate-600"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bola-btn-primary text-white font-bold shadow disabled:opacity-60"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {saving ? 'Menyimpan...' : 'Simpan perubahan'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
