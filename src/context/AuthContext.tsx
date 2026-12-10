@@ -1,0 +1,162 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { AppConfig, AuthSession, DataMode, UserRole } from '../types/dashboard';
+import { loginLiveApi, logoutLiveApi } from '../services/api';
+import {
+  cleanupLegacyStorage,
+  loadSession,
+  saveSession,
+  SESSION_STORAGE_KEY,
+  SESSION_TIMEOUT_MS,
+} from '../services/storage';
+import { useToast } from './ToastContext';
+
+interface AuthContextValue {
+  session: AuthSession | null;
+  canInput: boolean;
+  canDelete: boolean;
+  isAdmin: boolean;
+  loginDemo: (role: UserRole, customUsername?: string) => void;
+  loginLive: (config: AppConfig, username: string, password: string) => Promise<void>;
+  loginLegacyCsv: (role: UserRole, customUsername?: string) => void;
+  logout: (config?: AppConfig) => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+const DEMO_NAMES: Record<UserRole, string> = {
+  view: 'Viewer Demo',
+  input: 'Operator Input Demo',
+  admin: 'Admin Demo',
+};
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { showToast } = useToast();
+  const [session, setSession] = useState<AuthSession | null>(() => {
+    cleanupLegacyStorage();
+    return loadSession();
+  });
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SESSION_STORAGE_KEY) {
+        setSession(loadSession());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    const remaining = session.expiresAt - Date.now();
+    if (remaining <= 0) {
+      saveSession(null);
+      setSession(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveSession(null);
+      setSession(null);
+      showToast('Sesi login 4 jam telah berakhir. Silakan masuk kembali.', 'info');
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [session, showToast]);
+
+  const createLocalSession = useCallback(
+    (role: UserRole, mode: DataMode, username?: string) => {
+      const now = Date.now();
+      const next: AuthSession = {
+        username: username || DEMO_NAMES[role],
+        role,
+        token: mode === 'demo' ? `demo-${role}-${now}` : 'legacy-csv-session',
+        mode,
+        loginAt: now,
+        expiresAt: now + SESSION_TIMEOUT_MS,
+      };
+      saveSession(next);
+      setSession(next);
+    },
+    []
+  );
+
+  const loginDemo = useCallback(
+    (role: UserRole, customUsername?: string) => {
+      const display = customUsername?.trim() || DEMO_NAMES[role];
+      createLocalSession(role, 'demo', display);
+      showToast(`Masuk sebagai ${display}`, 'success');
+    },
+    [createLocalSession, showToast]
+  );
+
+  const loginLegacyCsv = useCallback(
+    (role: UserRole, customUsername?: string) => {
+      const display = customUsername?.trim() || `CHO ${role.toUpperCase()}`;
+      createLocalSession(role, 'live-csv', display);
+      showToast(`Masuk sebagai ${display} (Live Sheet)`, 'success');
+    },
+    [createLocalSession, showToast]
+  );
+
+  const loginLive = useCallback(
+    async (config: AppConfig, username: string, password: string) => {
+      const res = await loginLiveApi(config, username, password);
+      if (!res.ok || !res.token || !res.user) {
+        throw new Error(res.error || 'Login gagal. Periksa kredensial Anda.');
+      }
+      const now = Date.now();
+      const next: AuthSession = {
+        username: res.user.username,
+        role: res.user.role,
+        token: res.token,
+        mode: 'live-gas',
+        loginAt: res.loginAt || now,
+        expiresAt: res.expiresAt || now + SESSION_TIMEOUT_MS,
+      };
+      saveSession(next);
+      setSession(next);
+      showToast(`Selamat datang, ${next.username} (${next.role.toUpperCase()})`, 'success');
+    },
+    [showToast]
+  );
+
+  const logout = useCallback(
+    async (config?: AppConfig) => {
+      if (session?.mode === 'live-gas' && config?.webhookUrl) {
+        await logoutLiveApi(config, session.token);
+      }
+      saveSession(null);
+      setSession(null);
+      showToast('Anda telah keluar dari dashboard.', 'info');
+    },
+    [session, showToast]
+  );
+
+  const canInput = session?.role === 'input' || session?.role === 'admin';
+  const canDelete = session?.role === 'input' || session?.role === 'admin';
+  const isAdmin = session?.role === 'admin';
+
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        canInput,
+        canDelete,
+        isAdmin,
+        loginDemo,
+        loginLive,
+        loginLegacyCsv,
+        logout,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within AuthProvider');
+  }
+  return ctx;
+}

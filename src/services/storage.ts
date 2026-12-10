@@ -1,0 +1,221 @@
+import type {
+  AppConfig,
+  AuthSession,
+  DashboardDataset,
+  DataMode,
+  PendingQueueItem,
+} from '../types/dashboard';
+import { createInitialDemoDataset } from '../data/demoData';
+import { parseFlexibleDate } from '../utils/dates';
+
+export const SESSION_STORAGE_KEY = 'cho_session_v2';
+export const CONFIG_STORAGE_KEY = 'cho_config_v5';
+export const DEMO_DATA_STORAGE_KEY = 'cho_demo_data_v2';
+export const PENDING_QUEUE_STORAGE_KEY = 'cho_pending_queue_v2';
+export const CUSTOM_LOGO_STORAGE_KEY = 'cho_custom_logo_v2';
+
+export const SESSION_TIMEOUT_MS = 4 * 60 * 60 * 1000; // 4 hours
+
+export const DEFAULT_LIVE_CSV_URL = '';
+
+export const DEFAULT_LIVE_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbw95iWlkCHpeYdrP_ehwqrFpLaM65hV08xZ9tB6nBK5h4IW2o-wjdlHImHO9KG-vMvl9Q/exec';
+
+export const DEFAULT_LIVE_SPREADSHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1mGnZE6piyLV1K-JqZGmPMCy2phWypWd7o8Z0nWBOU3w/edit?gid=1909523920#gid=1909523920';
+
+const LEGACY_KEYS = [
+  'cho_local_added',
+  'cho_pending_sheet_queue',
+  'cho_deleted_overtime_keys',
+  'cho_webhook_url',
+  'cho_gateway_user',
+  'cho_gateway_login_at',
+  'cho_gateway_multi_session_v1',
+  'cho_config_v2',
+  'cho_config_v3',
+  'cho_config_v4',
+];
+
+export function cleanupLegacyStorage(): void {
+  try {
+    LEGACY_KEYS.forEach((key) => {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    });
+  } catch {
+    // Ignore storage access errors in restricted embeds
+  }
+}
+
+export function getDefaultConfig(): AppConfig {
+  const envMode = String(import.meta.env.VITE_DATA_MODE || 'live-gas') as DataMode;
+  const validMode: DataMode =
+    envMode === 'live-gas' || envMode === 'live-csv' || envMode === 'demo'
+      ? envMode
+      : 'live-gas';
+
+  return {
+    dataMode: validMode,
+    webhookUrl:
+      String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim() ||
+      DEFAULT_LIVE_WEBHOOK_URL,
+    csvUrl:
+      String(import.meta.env.VITE_CSV_URL || '').trim() || DEFAULT_LIVE_CSV_URL,
+    spreadsheetUrl:
+      String(import.meta.env.VITE_SPREADSHEET_URL || '').trim() ||
+      DEFAULT_LIVE_SPREADSHEET_URL,
+  };
+}
+
+export function loadConfig(): AppConfig {
+  const defaults = getDefaultConfig();
+  try {
+    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<AppConfig>;
+    return {
+      dataMode:
+        parsed.dataMode === 'live-gas' ||
+        parsed.dataMode === 'live-csv' ||
+        parsed.dataMode === 'demo'
+          ? parsed.dataMode
+          : defaults.dataMode,
+      webhookUrl:
+        typeof parsed.webhookUrl === 'string' && parsed.webhookUrl.trim()
+          ? parsed.webhookUrl
+          : defaults.webhookUrl,
+      csvUrl:
+        typeof parsed.csvUrl === 'string' && parsed.csvUrl.trim()
+          ? parsed.csvUrl
+          : defaults.csvUrl,
+      spreadsheetUrl:
+        typeof parsed.spreadsheetUrl === 'string' && parsed.spreadsheetUrl.trim()
+          ? parsed.spreadsheetUrl
+          : defaults.spreadsheetUrl,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveConfigToStorage(config: AppConfig): void {
+  try {
+    localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const session = JSON.parse(raw) as AuthSession;
+    if (!session || !session.role || !session.expiresAt) return null;
+    if (Date.now() > session.expiresAt) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session: AuthSession | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function rehydrateDates(raw: DashboardDataset): DashboardDataset {
+  return {
+    overtime: (raw.overtime || []).map((r) => ({
+      ...r,
+      dateObj: parseFlexibleDate(r.isoDate) ?? new Date(r.dateObj),
+    })),
+    briefing: (raw.briefing || []).map((r) => ({
+      ...r,
+      dateObj: parseFlexibleDate(r.isoDate) ?? new Date(r.dateObj),
+    })),
+    issues: (raw.issues || []).map((r) => ({
+      ...r,
+      dateObj: parseFlexibleDate(r.isoDate) ?? new Date(r.dateObj),
+    })),
+  };
+}
+
+export function loadDemoDataset(): DashboardDataset {
+  try {
+    const raw = localStorage.getItem(DEMO_DATA_STORAGE_KEY);
+    if (!raw) {
+      const seed = createInitialDemoDataset();
+      saveDemoDataset(seed);
+      return seed;
+    }
+    const parsed = JSON.parse(raw) as DashboardDataset;
+    return rehydrateDates(parsed);
+  } catch {
+    return createInitialDemoDataset();
+  }
+}
+
+export function saveDemoDataset(dataset: DashboardDataset): void {
+  try {
+    localStorage.setItem(DEMO_DATA_STORAGE_KEY, JSON.stringify(dataset));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function resetDemoDataset(): DashboardDataset {
+  const seed = createInitialDemoDataset();
+  saveDemoDataset(seed);
+  return seed;
+}
+
+export function loadPendingQueue(): PendingQueueItem[] {
+  try {
+    const raw = localStorage.getItem(PENDING_QUEUE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePendingQueue(items: PendingQueueItem[]): void {
+  try {
+    localStorage.setItem(PENDING_QUEUE_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadCustomLogo(): string | null {
+  try {
+    return localStorage.getItem(CUSTOM_LOGO_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveCustomLogo(dataUrl: string | null): void {
+  try {
+    if (!dataUrl) {
+      localStorage.removeItem(CUSTOM_LOGO_STORAGE_KEY);
+    } else {
+      localStorage.setItem(CUSTOM_LOGO_STORAGE_KEY, dataUrl);
+    }
+  } catch {
+    // Ignore quota errors
+  }
+}

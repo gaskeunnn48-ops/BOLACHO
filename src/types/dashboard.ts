@@ -1,0 +1,149 @@
+export type UserRole = 'view' | 'input' | 'admin';
+
+export type DataMode = 'demo' | 'live-gas' | 'live-csv';
+
+export type ShiftCode = 'FAG' | 'FAK' | 'FAS' | 'FBE' | 'FBM' | 'FCK' | 'FCO' | 'REG';
+
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
+export interface OvertimeRecord {
+  id: string;
+  isoDate: string; // YYYY-MM-DD
+  dateObj: Date;
+  dateKey: string; // e.g., "09 Des"
+  fullDate: string; // e.g., "09 Des 2026"
+  periodKey: string; // YYYY-MM
+  nama: string; // UPPERCASE
+  shiftCode: ShiftCode;
+  shiftTime: string; // e.g., "16:00 - 18:00"
+  durasi: number;
+  reasonCategory: string;
+  reasonDetail: string;
+}
+
+export interface BriefingRecord {
+  id: string;
+  isoDate: string;
+  dateObj: Date;
+  dateKey: string;
+  fullDate: string;
+  periodKey: string;
+  kategori: string;
+  materi: string;
+  pic: string; // UPPERCASE
+  fotoUrl?: string;
+}
+
+export interface IssueRecord {
+  id: string;
+  isoDate: string;
+  dateObj: Date;
+  dateKey: string;
+  fullDate: string;
+  periodKey: string;
+  aplikasi: string; // UPPERCASE
+  jamMulai: string; // HH:MM
+  downtime: number; // minutes
+  rootCause: string;
+}
+
+export interface DashboardDataset {
+  overtime: OvertimeRecord[];
+  briefing: BriefingRecord[];
+  issues: IssueRecord[];
+}
+
+export interface AppConfig {
+  dataMode: DataMode;
+  webhookUrl: string;
+  csvUrl: string;
+  spreadsheetUrl: string;
+}
+
+export interface AuthSession {
+  username: string;
+  role: UserRole;
+  token: string;
+  mode: DataMode;
+  loginAt: number;
+  expiresAt: number;
+}
+
+export interface AppendOvertimePayload {
+  id: string;
+  tipe: 'overtime';
+  tanggal: string;
+  nama: string;
+  shiftCode: ShiftCode;
+  shiftTime: string;
+  durasi: number;
+  reasonCategory: string;
+  reasonDetail: string;
+}
+
+export interface AppendBriefingPayload {
+  id: string;
+  tipe: 'briefing';
+  tanggal: string;
+  kategori: string;
+  materi: string;
+  pic: string;
+  fotoBase64?: string;
+  fotoFileName?: string;
+  fotoMimeType?: string;
+}
+
+export interface AppendIssuePayload {
+  id: string;
+  tipe: 'issue';
+  tanggal: string;
+  aplikasi: string;
+  jamMulai: string;
+  downtime: number;
+  rootCause: string;
+}
+
+export type AppendRowPayload =
+  | AppendOvertimePayload
+  | AppendBriefingPayload
+  | AppendIssuePayload;
+
+export interface PendingQueueItem {
+  id: string;
+  createdAt: number;
+  rows: AppendRowPayload[];
+}
+
+export interface ToastMessage {
+  id: string;
+  type: 'info' | 'success' | 'error';
+  message: string;
+}
+
+export interface KpiMetrics {
+  totalHours: number;
+  hoursMomPct: number | null;
+  prevPeriodKey: string | null;
+  uniquePersonnel: number;
+  totalSessions: number;
+  totalBriefings: number;
+  dominantBriefingCategory: string;
+  totalIssues: number;
+  issueDatesSummary: string;
+  latestIssueDateKey: string | null;
+  latestIssueApp: string | null;
+}
+
+export interface ExecutiveSummaryData {
+  topOtDateLabel: string;
+  topOtHours: number;
+  otDatesCount: number;
+  dominantReason: string;
+  dominantReasonHours: number;
+  allTimeTopReason: string;
+  topIssueApp: string;
+  topIssueMinutes: number;
+  topIssueCount: number;
+  dominantBriefing: string;
+  dominantBriefingCount: number;
+}

@@ -1,0 +1,372 @@
+import Papa from 'papaparse';
+import type {
+  AppConfig,
+  AppendRowPayload,
+  BriefingRecord,
+  DashboardDataset,
+  IssueRecord,
+  OvertimeRecord,
+  UserRole,
+} from '../types/dashboard';
+import { parseGoogleSheetRows } from '../utils/csvParser';
+import {
+  formatDateKey,
+  formatFullDate,
+  formatIsoDate,
+  formatPeriodKey,
+  parseFlexibleDate,
+} from '../utils/dates';
+import { calculateOtSchedule, normalizeShiftCode } from '../utils/shifts';
+
+export interface LoginResponse {
+  ok: boolean;
+  token?: string;
+  user?: {
+    username: string;
+    role: UserRole;
+  };
+  loginAt?: number;
+  expiresAt?: number;
+  error?: string;
+}
+
+export interface ConnectionStatusResponse {
+  ok: boolean;
+  status?: string;
+  version?: string;
+  spreadsheet?: string;
+  tabs?: {
+    overtime: number;
+    briefing: number;
+    issue: number;
+  };
+  error?: string;
+}
+
+interface RawGasOvertime {
+  id?: string;
+  tanggal?: string;
+  nama?: string;
+  shiftCode?: string;
+  shiftTime?: string;
+  durasi?: number | string;
+  reasonCategory?: string;
+  reasonDetail?: string;
+}
+
+interface RawGasBriefing {
+  id?: string;
+  tanggal?: string;
+  kategori?: string;
+  materi?: string;
+  pic?: string;
+  fotoUrl?: string;
+}
+
+interface RawGasIssue {
+  id?: string;
+  tanggal?: string;
+  aplikasi?: string;
+  jamMulai?: string;
+  downtime?: number | string;
+  rootCause?: string;
+}
+
+async function postGasJson<T>(url: string, body: unknown): Promise<T> {
+  if (!url) {
+    throw new Error('URL Google Apps Script (/exec) belum dikonfigurasi.');
+  }
+
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: gagal menghubungi server Apps Script.`);
+  }
+
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error('Respons server bukan JSON valid. Pastikan Apps Script di-deploy sebagai Web App.');
+  }
+}
+
+export async function loginLiveApi(
+  config: AppConfig,
+  username: string,
+  password: string
+): Promise<LoginResponse> {
+  return postGasJson<LoginResponse>(config.webhookUrl, {
+    action: 'login',
+    username,
+    password,
+  });
+}
+
+export async function logoutLiveApi(config: AppConfig, token: string): Promise<void> {
+  if (!config.webhookUrl || !token) return;
+  try {
+    await postGasJson(config.webhookUrl, { action: 'logout', token });
+  } catch {
+    // Best-effort server revocation
+  }
+}
+
+export async function testConnectionApi(
+  config: AppConfig
+): Promise<ConnectionStatusResponse> {
+  if (config.dataMode === 'live-csv') {
+    if (!config.csvUrl) {
+      return { ok: false, error: 'URL CSV belum diisi.' };
+    }
+    const separator = config.csvUrl.includes('?') ? '&' : '?';
+    const res = await fetch(`${config.csvUrl}${separator}_t=${Date.now()}`);
+    if (!res.ok) {
+      return { ok: false, error: `Gagal mengunduh CSV (HTTP ${res.status}).` };
+    }
+    const txt = await res.text();
+    const parsed = Papa.parse<string[]>(txt, { header: false, skipEmptyLines: true });
+    return {
+      ok: true,
+      status: 'ok',
+      spreadsheet: 'Google Sheets Published CSV',
+      tabs: {
+        overtime: parsed.data.length,
+        briefing: 0,
+        issue: 0,
+      },
+    };
+  }
+
+  if (!config.webhookUrl) {
+    return { ok: false, error: 'URL Google Apps Script (/exec) belum diisi.' };
+  }
+
+  const separator = config.webhookUrl.includes('?') ? '&' : '?';
+  const res = await fetch(`${config.webhookUrl}${separator}action=status&_t=${Date.now()}`, {
+    method: 'GET',
+    redirect: 'follow',
+  });
+  if (!res.ok) {
+    return { ok: false, error: `HTTP ${res.status} dari Apps Script.` };
+  }
+  return (await res.json()) as ConnectionStatusResponse;
+}
+
+function hydrateGasDataset(raw: {
+  overtime?: RawGasOvertime[];
+  briefing?: RawGasBriefing[];
+  issues?: RawGasIssue[];
+}): DashboardDataset {
+  const overtime: OvertimeRecord[] = [];
+  (raw.overtime || []).forEach((item, idx) => {
+    const dt = parseFlexibleDate(item.tanggal || '');
+    if (!dt || !item.nama) return;
+    const shiftCode = normalizeShiftCode(item.shiftCode || 'REG');
+    const durasi = Number(item.durasi) || 0;
+    overtime.push({
+      id: item.id || `gas-ot-${idx}`,
+      isoDate: formatIsoDate(dt),
+      dateObj: dt,
+      dateKey: formatDateKey(dt),
+      fullDate: formatFullDate(dt),
+      periodKey: formatPeriodKey(dt),
+      nama: String(item.nama).trim().toUpperCase(),
+      shiftCode,
+      shiftTime: String(item.shiftTime || '').trim() || calculateOtSchedule(shiftCode, durasi),
+      durasi,
+      reasonCategory: String(item.reasonCategory || 'Lain Lain'),
+      reasonDetail: String(item.reasonDetail || ''),
+    });
+  });
+
+  const briefing: BriefingRecord[] = [];
+  (raw.briefing || []).forEach((item, idx) => {
+    const dt = parseFlexibleDate(item.tanggal || '');
+    if (!dt) return;
+    briefing.push({
+      id: item.id || `gas-br-${idx}`,
+      isoDate: formatIsoDate(dt),
+      dateObj: dt,
+      dateKey: formatDateKey(dt),
+      fullDate: formatFullDate(dt),
+      periodKey: formatPeriodKey(dt),
+      kategori: String(item.kategori || 'Lain Lain'),
+      materi: String(item.materi || ''),
+      pic: String(item.pic || 'CHO TEAM').toUpperCase(),
+      fotoUrl: item.fotoUrl ? String(item.fotoUrl) : undefined,
+    });
+  });
+
+  const issues: IssueRecord[] = [];
+  (raw.issues || []).forEach((item, idx) => {
+    const dt = parseFlexibleDate(item.tanggal || '');
+    if (!dt) return;
+    issues.push({
+      id: item.id || `gas-is-${idx}`,
+      isoDate: formatIsoDate(dt),
+      dateObj: dt,
+      dateKey: formatDateKey(dt),
+      fullDate: formatFullDate(dt),
+      periodKey: formatPeriodKey(dt),
+      aplikasi: String(item.aplikasi || 'LAIN - LAIN').toUpperCase(),
+      jamMulai: String(item.jamMulai || '00:00'),
+      downtime: parseInt(String(item.downtime || 0), 10) || 0,
+      rootCause: String(item.rootCause || ''),
+    });
+  });
+
+  return { overtime, briefing, issues };
+}
+
+export async function fetchCsvDataset(csvUrl: string): Promise<DashboardDataset> {
+  if (!csvUrl) {
+    throw new Error('URL Google Sheets CSV belum dikonfigurasi.');
+  }
+  const separator = csvUrl.includes('?') ? '&' : '?';
+  const response = await fetch(`${csvUrl}${separator}_t=${Date.now()}`);
+  if (!response.ok) {
+    throw new Error(`Gagal memuat CSV Google Sheets (HTTP ${response.status}).`);
+  }
+  const csvText = await response.text();
+  const parsed = Papa.parse<string[]>(csvText, {
+    header: false,
+    skipEmptyLines: true,
+  });
+  return parseGoogleSheetRows(parsed.data);
+}
+
+export async function fetchLiveDashboardData(
+  config: AppConfig,
+  token: string
+): Promise<DashboardDataset> {
+  if (config.dataMode === 'live-csv') {
+    return fetchCsvDataset(config.csvUrl);
+  }
+
+  if (config.webhookUrl && token && token !== 'legacy-csv-session') {
+    const res = await postGasJson<{
+      ok: boolean;
+      data?: {
+        overtime?: RawGasOvertime[];
+        briefing?: RawGasBriefing[];
+        issues?: RawGasIssue[];
+      };
+      error?: string;
+    }>(config.webhookUrl, {
+      action: 'getData',
+      token,
+    });
+
+    if (res.ok && res.data) {
+      return hydrateGasDataset(res.data);
+    }
+
+    if (config.csvUrl) {
+      return fetchCsvDataset(config.csvUrl);
+    }
+    throw new Error(res.error || 'Gagal memuat data dari Apps Script.');
+  }
+
+  if (config.csvUrl) {
+    return fetchCsvDataset(config.csvUrl);
+  }
+
+  throw new Error('Belum ada endpoint Apps Script atau URL CSV yang dikonfigurasi.');
+}
+
+export async function appendRowsApi(
+  config: AppConfig,
+  token: string,
+  rows: AppendRowPayload[]
+): Promise<{ ok: boolean; inserted?: number; error?: string }> {
+  if (config.dataMode === 'live-csv') {
+    if (!config.webhookUrl) {
+      throw new Error('URL Apps Script (/exec) belum dikonfigurasi.');
+    }
+    await fetch(config.webhookUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        source: 'Operational Dashboard CHO FIXED',
+        timestamp: new Date().toISOString(),
+        rows,
+      }),
+    });
+    return { ok: true, inserted: rows.length };
+  }
+
+  return postGasJson<{ ok: boolean; inserted?: number; error?: string }>(
+    config.webhookUrl,
+    {
+      action: 'append',
+      token,
+      source: 'Operational Dashboard CHO FIXED v2',
+      timestamp: new Date().toISOString(),
+      rows,
+    }
+  );
+}
+
+export async function deleteOvertimeApi(
+  config: AppConfig,
+  token: string,
+  target: OvertimeRecord
+): Promise<{ ok: boolean; deleted?: number; error?: string }> {
+  if (config.dataMode === 'live-csv') {
+    if (!config.webhookUrl) {
+      throw new Error('URL Apps Script (/exec) belum dikonfigurasi.');
+    }
+    await fetch(config.webhookUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'delete',
+        source: 'Operational Dashboard CHO FIXED',
+        timestamp: new Date().toISOString(),
+        target: {
+          id: target.id,
+          nama: target.nama,
+          tanggal: target.isoDate,
+          fullDate: target.fullDate,
+          shiftCode: target.shiftCode,
+          durasi: target.durasi,
+          reasonCategory: target.reasonCategory,
+        },
+      }),
+    });
+    return { ok: true, deleted: 1 };
+  }
+
+  return postGasJson<{ ok: boolean; deleted?: number; error?: string }>(
+    config.webhookUrl,
+    {
+      action: 'deleteOvertime',
+      token,
+      source: 'Operational Dashboard CHO FIXED v2',
+      timestamp: new Date().toISOString(),
+      target: {
+        id: target.id,
+        nama: target.nama,
+        tanggal: target.isoDate,
+        fullDate: target.fullDate,
+        shiftCode: target.shiftCode,
+        durasi: target.durasi,
+        reasonCategory: target.reasonCategory,
+      },
+    }
+  );
+}

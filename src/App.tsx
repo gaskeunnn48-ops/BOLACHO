@@ -1,0 +1,245 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Clock3, Megaphone } from 'lucide-react';
+import { BriefingSection } from './components/BriefingSection';
+import { ExecutiveSummary } from './components/ExecutiveSummary';
+import { Header } from './components/Header';
+import { IssuesSection } from './components/IssuesSection';
+import { KpiCards, type DashboardTab } from './components/KpiCards';
+import { LoginGateway } from './components/LoginGateway';
+import { OvertimeSection } from './components/OvertimeSection';
+import { BriefingPreviewModal } from './components/modals/BriefingPreviewModal';
+import { ConfigModal } from './components/modals/ConfigModal';
+import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
+import { InputDataModal, type InputTab } from './components/modals/InputDataModal';
+import { ToastContainer } from './components/modals/ToastContainer';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { DashboardProvider, useDashboard } from './context/DashboardContext';
+import { ToastProvider } from './context/ToastContext';
+import type { BriefingRecord, OvertimeRecord } from './types/dashboard';
+import { filterDatasetByPeriod } from './utils/analytics';
+
+const TAB_ORDER: Record<DashboardTab, number> = {
+  briefing: 0,
+  overtime: 1,
+  issue: 2,
+};
+
+function DashboardShell() {
+  const { session } = useAuth();
+  const { dataset, selectedPeriod, selectedDate, deleteOvertimeRow } =
+    useDashboard();
+
+  const [activeTab, setActiveTab] = useState<DashboardTab>('briefing');
+  const [tabDirection, setTabDirection] = useState<'right' | 'left'>('right');
+  const [inputModalOpen, setInputModalOpen] = useState(false);
+  const [configModalOpen, setConfigModalOpen] = useState(false);
+  const [previewBriefing, setPreviewBriefing] =
+    useState<BriefingRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<OvertimeRecord | null>(null);
+
+  const tabBarRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<DashboardTab, HTMLButtonElement | null>>({
+    briefing: null,
+    overtime: null,
+    issue: null,
+  });
+  const [pillRect, setPillRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const handleSelectTab = useCallback(
+    (nextTab: DashboardTab) => {
+      if (nextTab === activeTab) return;
+      setTabDirection(
+        TAB_ORDER[nextTab] >= TAB_ORDER[activeTab] ? 'right' : 'left'
+      );
+      setActiveTab(nextTab);
+    },
+    [activeTab]
+  );
+
+  const scopedCounts = useMemo(() => {
+    const byPeriod = filterDatasetByPeriod(dataset, selectedPeriod);
+    if (!selectedDate) {
+      return {
+        briefing: byPeriod.briefing.length,
+        overtime: byPeriod.overtime.length,
+        issue: byPeriod.issues.length,
+      };
+    }
+    return {
+      briefing: byPeriod.briefing.filter((r) => r.isoDate === selectedDate).length,
+      overtime: byPeriod.overtime.filter((r) => r.isoDate === selectedDate).length,
+      issue: byPeriod.issues.filter((r) => r.isoDate === selectedDate).length,
+    };
+  }, [dataset, selectedPeriod, selectedDate]);
+
+  useLayoutEffect(() => {
+    const updateIndicator = () => {
+      const btn = tabRefs.current[activeTab];
+      if (!btn) return;
+      setPillRect({
+        left: btn.offsetLeft,
+        top: btn.offsetTop,
+        width: btn.offsetWidth,
+        height: btn.offsetHeight,
+      });
+    };
+
+    updateIndicator();
+    window.addEventListener('resize', updateIndicator);
+    return () => window.removeEventListener('resize', updateIndicator);
+  }, [activeTab, scopedCounts, session]);
+
+  const tabs: Array<{
+    id: DashboardTab;
+    label: string;
+    count: number;
+    Icon: typeof Megaphone;
+  }> = [
+    { id: 'briefing', label: 'Briefing', count: scopedCounts.briefing, Icon: Megaphone },
+    { id: 'overtime', label: 'Overtime', count: scopedCounts.overtime, Icon: Clock3 },
+    {
+      id: 'issue',
+      label: 'Log Gangguan Aplikasi',
+      count: scopedCounts.issue,
+      Icon: AlertTriangle,
+    },
+  ];
+
+  const initialModalTab: InputTab = activeTab;
+
+  return (
+    <>
+      {!session ? (
+        <LoginGateway />
+      ) : (
+        <div className="min-h-screen flex flex-col">
+          <Header
+            onOpenInputModal={() => setInputModalOpen(true)}
+            onOpenConfigModal={() => setConfigModalOpen(true)}
+          />
+
+          <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-6 lg:px-8 pb-7 space-y-3.5">
+            <ExecutiveSummary />
+            <KpiCards activeTab={activeTab} onSelectTab={handleSelectTab} />
+
+            {/* Prominent BOLA Boxed Segmented Menu Bar with Sliding Active Pill */}
+            <nav aria-label="Navigasi bagian dashboard" className="no-print pt-0.5">
+              <div
+                ref={tabBarRef}
+                className="relative inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white border border-[#D5E1F2] shadow-sm"
+              >
+                {pillRect && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute rounded-xl bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#2563EB] shadow-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{
+                      left: `${pillRect.left}px`,
+                      top: `${pillRect.top}px`,
+                      width: `${pillRect.width}px`,
+                      height: `${pillRect.height}px`,
+                    }}
+                  />
+                )}
+
+                {tabs.map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  const TabIcon = tab.Icon;
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabRefs.current[tab.id] = el;
+                      }}
+                      type="button"
+                      onClick={() => handleSelectTab(tab.id)}
+                      className={`relative z-10 px-3.5 py-1.5 rounded-xl inline-flex items-center gap-2 text-xs transition-colors duration-200 ${
+                        isActive
+                          ? 'text-white font-bold'
+                          : 'bg-[#F4F8FF]/80 hover:bg-[#E0ECFF] text-[#1E3A6D] border border-[#D5E1F2] hover:border-[#60A5FA] font-semibold'
+                      }`}
+                    >
+                      <TabIcon
+                        className={`w-3.5 h-3.5 transition-colors duration-200 ${
+                          isActive ? 'text-white' : 'text-[#2563EB]'
+                        }`}
+                      />
+                      <span>{tab.label}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors duration-200 ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : 'bg-[#DCE9FE] text-[#1D4ED8]'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+
+            {/* Smooth directional transition container */}
+            <div
+              key={activeTab}
+              className={
+                tabDirection === 'right'
+                  ? 'bola-tab-enter-right'
+                  : 'bola-tab-enter-left'
+              }
+            >
+              {activeTab === 'briefing' && (
+                <BriefingSection onPreviewBriefing={setPreviewBriefing} />
+              )}
+              {activeTab === 'overtime' && (
+                <OvertimeSection onRequestDeleteRow={setDeleteTarget} />
+              )}
+              {activeTab === 'issue' && <IssuesSection />}
+            </div>
+          </main>
+
+          <footer className="max-w-[1380px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-3.5 text-center text-[10.5px] text-slate-400">
+            BOLA — Briefing, Overtime, Log Aplikasi CHO Fixed
+          </footer>
+        </div>
+      )}
+
+      <InputDataModal
+        open={inputModalOpen}
+        initialTab={initialModalTab}
+        onClose={() => setInputModalOpen(false)}
+      />
+      <ConfigModal
+        open={configModalOpen}
+        onClose={() => setConfigModalOpen(false)}
+      />
+      <BriefingPreviewModal
+        record={previewBriefing}
+        onClose={() => setPreviewBriefing(null)}
+      />
+      <DeleteConfirmModal
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={deleteOvertimeRow}
+      />
+      <ToastContainer />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AuthProvider>
+        <DashboardProvider>
+          <DashboardShell />
+        </DashboardProvider>
+      </AuthProvider>
+    </ToastProvider>
+  );
+}

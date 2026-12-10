@@ -1,0 +1,117 @@
+import { useDashboard } from '../context/DashboardContext';
+import { computeKpis } from '../utils/analytics';
+import { formatHoursId, formatMonthShortName } from '../utils/dates';
+
+export type DashboardTab = 'briefing' | 'overtime' | 'issue';
+
+interface KpiCardsProps {
+  activeTab?: DashboardTab;
+  onSelectTab?: (tab: DashboardTab) => void;
+}
+
+export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
+  const { dataset, selectedPeriod, selectedDate } = useDashboard();
+
+  const scopedDataset = selectedDate
+    ? {
+        overtime: dataset.overtime.filter((r) => r.isoDate === selectedDate),
+        briefing: dataset.briefing.filter((r) => r.isoDate === selectedDate),
+        issues: dataset.issues.filter((r) => r.isoDate === selectedDate),
+      }
+    : dataset;
+
+  const kpi = computeKpis(scopedDataset, selectedDate ? 'ALL' : selectedPeriod);
+
+  const prevMonthName = formatMonthShortName(kpi.prevPeriodKey);
+  const overtimeSubtext =
+    !selectedDate && kpi.hoursMomPct !== null && prevMonthName
+      ? `${kpi.hoursMomPct > 0 ? '+' : ''}${Math.round(
+          kpi.hoursMomPct
+        )}% dari ${prevMonthName} · ${kpi.uniquePersonnel} CHO terlibat`
+      : `${kpi.totalSessions} sesi · ${kpi.uniquePersonnel} CHO terlibat`;
+
+  const issueSubtext =
+    kpi.latestIssueDateKey && kpi.latestIssueApp
+      ? `Terakhir ${kpi.latestIssueDateKey}, ${kpi.latestIssueApp}`
+      : 'Belum ada kejadian tercatat';
+
+  return (
+    <section className="grid grid-cols-1 md:grid-cols-3 gap-3 page-break-inside-avoid">
+      {/* KPI 1: Sesi briefing */}
+      <button
+        type="button"
+        onClick={() => onSelectTab?.('briefing')}
+        className={`rounded-2xl p-3 sm:p-3.5 text-white text-left w-full shadow-md shadow-blue-950/15 hover:brightness-105 transition ${
+          activeTab === 'briefing' ? 'ring-2 ring-white/80 ring-offset-2 ring-offset-[#EBF1FA]' : ''
+        }`}
+        style={{
+          background: 'linear-gradient(135deg, #102B63 0%, #1F51B5 55%, #2D6CE6 100%)',
+        }}
+      >
+        <div className="text-[10.5px] font-medium text-blue-100/85">
+          Sesi briefing
+        </div>
+        <div className="mt-1 flex items-baseline gap-1.5">
+          <span className="text-xl sm:text-[22px] font-extrabold tracking-tight">
+            {kpi.totalBriefings}
+          </span>
+          <span className="text-[11px] font-medium text-blue-100/85">sesi</span>
+        </div>
+        <div className="mt-1 text-[10.5px] text-blue-100/80">
+          Terbanyak:{' '}
+          <span className="font-semibold text-white">
+            {kpi.dominantBriefingCategory}
+          </span>
+        </div>
+      </button>
+
+      {/* KPI 2: Total overtime */}
+      <button
+        type="button"
+        onClick={() => onSelectTab?.('overtime')}
+        className={`rounded-2xl p-3 sm:p-3.5 text-white text-left w-full shadow-md shadow-blue-950/20 hover:brightness-105 transition ${
+          activeTab === 'overtime' ? 'ring-2 ring-white/80 ring-offset-2 ring-offset-[#EBF1FA]' : ''
+        }`}
+        style={{
+          background: 'linear-gradient(135deg, #091836 0%, #112A5C 55%, #1D3E82 100%)',
+        }}
+      >
+        <div className="text-[10.5px] font-medium text-blue-100/85">
+          Total overtime
+        </div>
+        <div className="mt-1 flex items-baseline gap-1.5">
+          <span className="text-xl sm:text-[22px] font-extrabold tracking-tight">
+            {formatHoursId(kpi.totalHours)}
+          </span>
+          <span className="text-[11px] font-medium text-blue-100/85">jam</span>
+        </div>
+        <div className="mt-1 text-[10.5px] text-blue-100/80">
+          {overtimeSubtext}
+        </div>
+      </button>
+
+      {/* KPI 3: Log gangguan aplikasi */}
+      <button
+        type="button"
+        onClick={() => onSelectTab?.('issue')}
+        className={`rounded-2xl p-3 sm:p-3.5 text-white text-left w-full shadow-md shadow-blue-950/15 hover:brightness-105 transition ${
+          activeTab === 'issue' ? 'ring-2 ring-white/80 ring-offset-2 ring-offset-[#EBF1FA]' : ''
+        }`}
+        style={{
+          background: 'linear-gradient(135deg, #15457A 0%, #2464A8 55%, #3787CE 100%)',
+        }}
+      >
+        <div className="text-[10.5px] font-medium text-blue-100/85">
+          Log gangguan aplikasi
+        </div>
+        <div className="mt-1 flex items-baseline gap-1.5">
+          <span className="text-xl sm:text-[22px] font-extrabold tracking-tight">
+            {kpi.totalIssues}
+          </span>
+          <span className="text-[11px] font-medium text-blue-100/85">kejadian</span>
+        </div>
+        <div className="mt-1 text-[10.5px] text-blue-100/80">{issueSubtext}</div>
+      </button>
+    </section>
+  );
+}
