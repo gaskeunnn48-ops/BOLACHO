@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Clock3,
+  FileText,
+  FileUp,
   ImagePlus,
+  Lock,
   Megaphone,
   Save,
   Trash2,
@@ -69,6 +72,17 @@ export function EditRecordModal({
   const [isDowntime, setIsDowntime] = useState('15');
   const [isRootCause, setIsRootCause] = useState('');
 
+  // Pansol state
+  const [paDate, setPaDate] = useState('');
+  const [paJamUpload, setPaJamUpload] = useState('');
+  const [paCreator, setPaCreator] = useState('');
+  const [paJudul, setPaJudul] = useState('');
+  const [paNewPdf, setPaNewPdf] = useState<{
+    dataUrl: string;
+    fileName: string;
+    mimeType: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!target) return;
     if (target.tipe === 'overtime') {
@@ -88,13 +102,20 @@ export function EditRecordModal({
       setBrMateri(r.materi);
       setBrClearPhoto(false);
       setBrNewPhoto(null);
-    } else {
+    } else if (target.tipe === 'issue') {
       const r = target.record;
       setIsDate(r.isoDate);
       setIsJamMulai(r.jamMulai);
       setIsAplikasi(r.aplikasi);
       setIsDowntime(String(r.downtime));
       setIsRootCause(r.rootCause);
+    } else {
+      const r = target.record;
+      setPaDate(r.isoDate);
+      setPaJamUpload(r.jamUpload);
+      setPaCreator(r.creator);
+      setPaJudul(r.judul);
+      setPaNewPdf(null);
     }
   }, [target]);
 
@@ -115,6 +136,36 @@ export function EditRecordModal({
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handlePansolPdfChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      showToast('Hanya file PDF (.pdf) yang diperbolehkan.', 'error');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Ukuran PDF maksimal 10 MB.', 'error');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (dataUrl) {
+        setPaNewPdf({
+          dataUrl,
+          fileName: file.name,
+          mimeType: 'application/pdf',
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -161,7 +212,7 @@ export function EditRecordModal({
             clearPhoto: brClearPhoto,
           },
         });
-      } else {
+      } else if (target.tipe === 'issue') {
         const dt = parseInt(isDowntime, 10);
         if (!isDate || !isAplikasi.trim() || !Number.isFinite(dt) || dt < 0) {
           showToast('Tanggal, aplikasi, dan durasi downtime wajib diisi.', 'error');
@@ -178,6 +229,25 @@ export function EditRecordModal({
             rootCause: isRootCause.trim(),
           },
         });
+      } else {
+        if (!paDate || !paCreator.trim() || !paJudul.trim()) {
+          showToast('Tgl Upload, Creator, dan Judul Pansol wajib diisi.', 'error');
+          return;
+        }
+        await onSubmit({
+          tipe: 'pansol',
+          original: target.record,
+          updated: {
+            tanggal: paDate,
+            jamUpload: target.record.jamUpload,
+            creator: paCreator.trim().toUpperCase(),
+            judul: paJudul.trim(),
+            pdfFileName: paNewPdf?.fileName || target.record.pdfFileName,
+            pdfUrl: target.record.pdfUrl,
+            pdfBase64: paNewPdf?.dataUrl,
+            pdfMimeType: paNewPdf?.mimeType,
+          },
+        });
       }
       onClose();
     } finally {
@@ -189,6 +259,7 @@ export function EditRecordModal({
     overtime: 'Edit Data Overtime',
     briefing: 'Edit Materi Briefing',
     issue: 'Edit Log Gangguan Aplikasi',
+    pansol: 'Edit Dokumen Pansol',
   };
 
   const Icon =
@@ -196,7 +267,9 @@ export function EditRecordModal({
       ? Clock3
       : target.tipe === 'briefing'
       ? Megaphone
-      : AlertTriangle;
+      : target.tipe === 'issue'
+      ? AlertTriangle
+      : FileText;
 
   const existingBriefingPhoto =
     target.tipe === 'briefing' && !brClearPhoto
@@ -481,6 +554,74 @@ export function EditRecordModal({
                   onChange={(e) => setIsRootCause(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none leading-relaxed"
                 />
+              </div>
+            </>
+          )}
+
+          {target.tipe === 'pansol' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Tgl Upload</label>
+                  <input
+                    type="date"
+                    value={paDate}
+                    onChange={(e) => setPaDate(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Jam Upload (terkunci)</label>
+                  <div className="relative">
+                    <Lock className="w-3.5 h-3.5 text-[#1D4ED8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${paJamUpload} WIB`}
+                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DCE6F5] bg-[#EEF3FA] font-bold text-slate-600 cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Creator</label>
+                  <input
+                    type="text"
+                    value={paCreator}
+                    onChange={(e) => setPaCreator(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white uppercase focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">Judul Pansol</label>
+                  <input
+                    type="text"
+                    value={paJudul}
+                    onChange={(e) => setPaJudul(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F1F3D] mb-1">
+                  File PDF ({paNewPdf?.fileName || target.record.pdfFileName})
+                </label>
+                <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EDF4FE] text-[#1D4ED8] font-semibold cursor-pointer transition">
+                  <FileUp className="w-4 h-4" />
+                  <span>{paNewPdf ? `PDF baru: ${paNewPdf.fileName}` : 'Ganti file PDF (opsional)'}</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={handlePansolPdfChange}
+                    className="hidden"
+                  />
+                </label>
               </div>
             </>
           )}

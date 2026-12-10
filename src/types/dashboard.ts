@@ -53,10 +53,25 @@ export interface IssueRecord {
   rootCause: string;
 }
 
+export interface PansolRecord {
+  id: string;
+  isoDate: string;
+  dateObj: Date;
+  dateKey: string;
+  fullDate: string;
+  periodKey: string;
+  jamUpload: string; // HH:MM locked at submit time
+  creator: string; // UPPERCASE
+  judul: string;
+  pdfFileName: string;
+  pdfUrl: string;
+}
+
 export interface DashboardDataset {
   overtime: OvertimeRecord[];
   briefing: BriefingRecord[];
   issues: IssueRecord[];
+  pansol: PansolRecord[];
 }
 
 export interface AppConfig {
@@ -109,10 +124,23 @@ export interface AppendIssuePayload {
   rootCause: string;
 }
 
+export interface AppendPansolPayload {
+  id: string;
+  tipe: 'pansol';
+  tanggal: string;
+  jamUpload: string;
+  creator: string;
+  judul: string;
+  pdfBase64: string;
+  pdfFileName: string;
+  pdfMimeType: string;
+}
+
 export type AppendRowPayload =
   | AppendOvertimePayload
   | AppendBriefingPayload
-  | AppendIssuePayload;
+  | AppendIssuePayload
+  | AppendPansolPayload;
 
 export interface PendingQueueItem {
   id: string;
@@ -171,7 +199,8 @@ export interface UpsertUserPayload {
 export type RecordTarget =
   | { tipe: 'overtime'; record: OvertimeRecord }
   | { tipe: 'briefing'; record: BriefingRecord }
-  | { tipe: 'issue'; record: IssueRecord };
+  | { tipe: 'issue'; record: IssueRecord }
+  | { tipe: 'pansol'; record: PansolRecord };
 
 export type EditTarget = RecordTarget;
 export type DeleteTarget = RecordTarget;
@@ -206,7 +235,19 @@ export interface UpdateIssuePayload {
   rootCause: string;
 }
 
+export interface UpdatePansolPayload {
+  tanggal: string;
+  jamUpload: string;
+  creator: string;
+  judul: string;
+  pdfFileName: string;
+  pdfUrl?: string;
+  pdfBase64?: string;
+  pdfMimeType?: string;
+}
+
 export type UpdateRecordPayload =
   | { tipe: 'overtime'; original: OvertimeRecord; updated: UpdateOvertimePayload }
   | { tipe: 'briefing'; original: BriefingRecord; updated: UpdateBriefingPayload }
-  | { tipe: 'issue'; original: IssueRecord; updated: UpdateIssuePayload };
+  | { tipe: 'issue'; original: IssueRecord; updated: UpdateIssuePayload }
+  | { tipe: 'pansol'; original: PansolRecord; updated: UpdatePansolPayload };

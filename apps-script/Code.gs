@@ -1,13 +1,13 @@
 /**
- * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.1
+ * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.2
  *
  * Fitur keamanan & integrasi:
  * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
  * 2. Autentikasi session token (TTL 4 jam) via CacheService + RBAC ('view' | 'input' | 'admin').
  * 3. LockService untuk mencegah race condition saat tulis/edit/hapus paralel.
- * 4. Dual-write, Edit, & Hapus sinkron di tab spesifik ('Overtime', 'Briefing', 'Gangguan Sistem') & 'ALL DATA'.
+ * 4. Dual-write, Edit, & Hapus sinkron di tab spesifik ('Overtime', 'Briefing', 'Gangguan Sistem', 'Pansol') & 'ALL DATA'.
  * 5. Manajemen akun user (Admin, Inputer, Viewer) terenkripsi melalui ScriptProperties.
- * 6. Upload foto Briefing ke Google Drive folder (opsional) dengan fallback metadata aman.
+ * 6. Upload foto Briefing & file PDF Pansol ke Google Drive folder otomatis.
  *
  * Cara setup awal:
  * 1. Tempel kode ini di Extensions -> Apps Script pada Google Spreadsheet Anda.
@@ -21,7 +21,21 @@ var SESSION_TTL_SECONDS = 14400; // 4 jam
 var TAB_OVERTIME = 'Overtime';
 var TAB_BRIEFING = 'Briefing';
 var TAB_ISSUE = 'Gangguan Sistem';
+var TAB_PANSOL = 'Pansol';
 var TAB_ALL_DATA = 'ALL DATA';
+
+var HEADERS_PANSOL = [
+  'ID',
+  'Tipe',
+  'Tgl Upload',
+  'Jam Upload',
+  'Creator',
+  'Judul Pansol',
+  'Nama File PDF',
+  'PDF URL',
+  'Waktu Input',
+  'Input Oleh'
+];
 
 var HEADERS_OVERTIME = [
   'ID',
@@ -427,15 +441,17 @@ function doGet(e) {
       var otSheet = ss.getSheetByName(TAB_OVERTIME);
       var brSheet = ss.getSheetByName(TAB_BRIEFING);
       var isSheet = ss.getSheetByName(TAB_ISSUE);
+      var paSheet = ss.getSheetByName(TAB_PANSOL);
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.1',
+        version: '2.2',
         spreadsheet: ss.getName(),
         tabs: {
           overtime: otSheet ? Math.max(0, otSheet.getLastRow() - 1) : 0,
           briefing: brSheet ? Math.max(0, brSheet.getLastRow() - 1) : 0,
-          issue: isSheet ? Math.max(0, isSheet.getLastRow() - 1) : 0
+          issue: isSheet ? Math.max(0, isSheet.getLastRow() - 1) : 0,
+          pansol: paSheet ? Math.max(0, paSheet.getLastRow() - 1) : 0
         },
         timestamp: new Date().toISOString()
       });
@@ -649,12 +665,62 @@ function saveBriefingPhoto(row, recordId) {
   return '';
 }
 
+function getOrCreatePansolFolder() {
+  var props = PropertiesService.getScriptProperties();
+  var folderId = props.getProperty('PANSOL_PDF_FOLDER_ID');
+  if (folderId) {
+    try {
+      return DriveApp.getFolderById(folderId);
+    } catch (e) {
+      // Folder lama tidak ditemukan, buat baru
+    }
+  }
+  var existing = DriveApp.getFoldersByName('BOLA - Pansol PDF');
+  var folder = existing.hasNext()
+    ? existing.next()
+    : DriveApp.createFolder('BOLA - Pansol PDF');
+  props.setProperty('PANSOL_PDF_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+function savePansolPdf(row, recordId) {
+  if (!row || !row.pdfBase64) return '';
+  var base64Data = String(row.pdfBase64);
+  var mimeType = String(row.pdfMimeType || 'application/pdf');
+  var fileName = String(row.pdfFileName || ('pansol_' + recordId + '.pdf'));
+
+  if (base64Data.indexOf('base64,') !== -1) {
+    base64Data = base64Data.split('base64,')[1];
+  }
+
+  var folder = getOrCreatePansolFolder();
+  var bytes = Utilities.base64Decode(base64Data);
+  var blob = Utilities.newBlob(bytes, mimeType, recordId + '_' + fileName);
+  var file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return 'https://drive.google.com/file/d/' + file.getId() + '/view';
+}
+
+function formatCellTime(val, ss) {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    var tz = (ss && ss.getSpreadsheetTimeZone()) || Session.getScriptTimeZone() || 'Asia/Jakarta';
+    return Utilities.formatDate(val, tz, 'HH:mm');
+  }
+  var raw = String(val || '').trim();
+  if (!raw) return '00:00';
+  return raw.slice(0, 5);
+}
+
 function appendRowsToSheets(ss, rows, actorUsername) {
   var mainSheet = ensureMainSheet(ss);
   var otSheet = getOrCreateSheet(ss, TAB_OVERTIME, HEADERS_OVERTIME);
   var brSheet = getOrCreateSheet(ss, TAB_BRIEFING, HEADERS_BRIEFING);
   var isSheet = getOrCreateSheet(ss, TAB_ISSUE, HEADERS_ISSUE);
-  var nowIso = new Date().toISOString();
+  var paSheet = getOrCreateSheet(ss, TAB_PANSOL, HEADERS_PANSOL);
+  var nowObj = new Date();
+  var nowIso = nowObj.toISOString();
+  var tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'Asia/Jakarta';
+  var serverJamUpload = Utilities.formatDate(nowObj, tz, 'HH:mm');
   var count = 0;
 
   for (var i = 0; i < rows.length; i++) {
@@ -738,6 +804,21 @@ function appendRowsToSheets(ss, rows, actorUsername) {
         '',
         r.rootCause || '',
         recId
+      ]);
+      count++;
+    } else if (tipe === 'pansol') {
+      var pdfUrl = savePansolPdf(r, recId);
+      paSheet.appendRow([
+        recId,
+        'pansol',
+        r.tanggal || '',
+        serverJamUpload,
+        String(r.creator || '').toUpperCase(),
+        r.judul || '',
+        r.pdfFileName || 'dokumen.pdf',
+        pdfUrl,
+        nowIso,
+        actorUsername || ''
       ]);
       count++;
     }
@@ -1095,6 +1176,52 @@ function updateRecordInSheets(ss, payload, actorUsername) {
     return { updated: updated };
   }
 
+  if (tipe === 'pansol') {
+    var paSheet = ss.getSheetByName(TAB_PANSOL);
+    var paRecId = targetId || Utilities.getUuid().slice(0, 12);
+    if (paSheet && paSheet.getLastRow() > 1) {
+      var paVals = paSheet.getDataRange().getValues();
+      for (var p = 1; p < paVals.length; p++) {
+        var pRow = paVals[p];
+        var pId = String(pRow[0] || '').trim();
+        var pDate = formatCellDate(pRow[2]);
+        var pCreator = normalizeStr(pRow[4]);
+        var pJudul = textPrefix(pRow[5], 80);
+
+        var pMatchId = targetId && pId && pId === targetId;
+        var pMatchComp =
+          (!orig.tanggal || pDate === String(orig.tanggal).trim()) &&
+          (!orig.creator || pCreator === normalizeStr(orig.creator)) &&
+          (!orig.judul || pJudul === textPrefix(orig.judul, 80));
+
+        if (pMatchId || pMatchComp) {
+          paRecId = pId || paRecId;
+          var lockedJam = formatCellTime(pRow[3], ss);
+          var nextPdfUrl = rec.pdfBase64
+            ? savePansolPdf(rec, paRecId)
+            : String(rec.pdfUrl || pRow[7] || '');
+          var nextFileName = String(rec.pdfFileName || pRow[6] || 'dokumen.pdf');
+
+          paSheet.getRange(p + 1, 1, 1, 10).setValues([[
+            paRecId,
+            'pansol',
+            rec.tanggal || '',
+            lockedJam,
+            String(rec.creator || '').toUpperCase(),
+            rec.judul || '',
+            nextFileName,
+            nextPdfUrl,
+            pRow[8] || nowIso,
+            actorUsername || pRow[9] || ''
+          ]]);
+          updated++;
+          break;
+        }
+      }
+    }
+    return { updated: updated };
+  }
+
   return { updated: 0 };
 }
 
@@ -1226,6 +1353,38 @@ function deleteMatchingIssueRows(ss, target) {
   return deleted;
 }
 
+function deleteMatchingPansolRows(ss, target) {
+  var targetId = String(target.id || '').trim();
+  var targetDate = String(target.tanggal || target.isoDate || '').trim();
+  var targetCreator = normalizeStr(target.creator);
+  var targetJudul = textPrefix(target.judul, 80);
+  var deleted = 0;
+
+  var paSheet = ss.getSheetByName(TAB_PANSOL);
+  if (paSheet && paSheet.getLastRow() > 1) {
+    var paVals = paSheet.getDataRange().getValues();
+    for (var r = paVals.length - 1; r >= 1; r--) {
+      var row = paVals[r];
+      var rowId = String(row[0] || '').trim();
+      var rowDate = formatCellDate(row[2]);
+      var rowCreator = normalizeStr(row[4]);
+      var rowJudul = textPrefix(row[5], 80);
+
+      var matchId = targetId && rowId && rowId === targetId;
+      var matchComp =
+        (!targetDate || rowDate === targetDate) &&
+        (!targetCreator || rowCreator === targetCreator) &&
+        (!targetJudul || rowJudul === targetJudul);
+
+      if (matchId || matchComp) {
+        paSheet.deleteRow(r + 1);
+        deleted++;
+      }
+    }
+  }
+  return deleted;
+}
+
 function deleteRecordInSheets(ss, payload) {
   var tipe = String((payload && payload.tipe) || '').toLowerCase().trim();
   var target = (payload && payload.target) || {};
@@ -1238,6 +1397,9 @@ function deleteRecordInSheets(ss, payload) {
   if (tipe === 'issue' || tipe === 'gangguan') {
     return deleteMatchingIssueRows(ss, target);
   }
+  if (tipe === 'pansol') {
+    return deleteMatchingPansolRows(ss, target);
+  }
   return 0;
 }
 
@@ -1245,6 +1407,7 @@ function readAllDashboardData(ss) {
   var overtime = [];
   var briefing = [];
   var issues = [];
+  var pansol = [];
 
   var otSheet = ss.getSheetByName(TAB_OVERTIME);
   if (otSheet && otSheet.getLastRow() > 1) {
@@ -1299,6 +1462,24 @@ function readAllDashboardData(ss) {
     }
   }
 
+  var paSheet = ss.getSheetByName(TAB_PANSOL);
+  if (paSheet && paSheet.getLastRow() > 1) {
+    var paRows = paSheet.getDataRange().getValues();
+    for (var p = 1; p < paRows.length; p++) {
+      var pr = paRows[p];
+      if (!pr[2] && !pr[5]) continue;
+      pansol.push({
+        id: String(pr[0] || ('pa-' + p)),
+        tanggal: formatCellDate(pr[2]),
+        jamUpload: formatCellTime(pr[3], ss),
+        creator: String(pr[4] || '').toUpperCase(),
+        judul: String(pr[5] || ''),
+        pdfFileName: String(pr[6] || 'dokumen.pdf'),
+        pdfUrl: String(pr[7] || '')
+      });
+    }
+  }
+
   // Fallback jika data hanya ada di sheet ALL DATA (sheets[0])
   if (overtime.length === 0 && briefing.length === 0 && issues.length === 0) {
     var mainSheet = ss.getSheets()[0];
@@ -1344,6 +1525,7 @@ function readAllDashboardData(ss) {
   return {
     overtime: overtime,
     briefing: briefing,
-    issues: issues
+    issues: issues,
+    pansol: pansol
   };
 }

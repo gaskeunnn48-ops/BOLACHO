@@ -15,6 +15,7 @@ export function ExecutiveSummary() {
         overtime: dataset.overtime.filter((r) => r.isoDate === selectedDate),
         briefing: dataset.briefing.filter((r) => r.isoDate === selectedDate),
         issues: dataset.issues.filter((r) => r.isoDate === selectedDate),
+        pansol: (dataset.pansol || []).filter((r) => r.isoDate === selectedDate),
       }
     : filterDatasetByPeriod(dataset, selectedPeriod);
 

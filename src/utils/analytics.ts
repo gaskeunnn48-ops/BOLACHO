@@ -13,6 +13,7 @@ export function getAvailablePeriods(dataset: DashboardDataset): string[] {
   dataset.overtime.forEach((r) => set.add(r.periodKey));
   dataset.briefing.forEach((r) => set.add(r.periodKey));
   dataset.issues.forEach((r) => set.add(r.periodKey));
+  (dataset.pansol || []).forEach((r) => set.add(r.periodKey));
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
@@ -25,6 +26,7 @@ export function filterDatasetByPeriod(
     overtime: dataset.overtime.filter((r) => r.periodKey === period),
     briefing: dataset.briefing.filter((r) => r.periodKey === period),
     issues: dataset.issues.filter((r) => r.periodKey === period),
+    pansol: (dataset.pansol || []).filter((r) => r.periodKey === period),
   };
 }
 

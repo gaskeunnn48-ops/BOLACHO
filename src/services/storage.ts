@@ -149,6 +149,10 @@ function rehydrateDates(raw: DashboardDataset): DashboardDataset {
       ...r,
       dateObj: parseFlexibleDate(r.isoDate) ?? new Date(r.dateObj),
     })),
+    pansol: (raw.pansol || []).map((r) => ({
+      ...r,
+      dateObj: parseFlexibleDate(r.isoDate) ?? new Date(r.dateObj),
+    })),
   };
 }
 

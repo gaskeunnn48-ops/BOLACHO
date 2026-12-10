@@ -8,6 +8,7 @@ import type {
   IssueRecord,
   ManagedUser,
   OvertimeRecord,
+  PansolRecord,
   UpdateRecordPayload,
   UpsertUserPayload,
   UserRole,
@@ -74,6 +75,16 @@ interface RawGasIssue {
   jamMulai?: string;
   downtime?: number | string;
   rootCause?: string;
+}
+
+interface RawGasPansol {
+  id?: string;
+  tanggal?: string;
+  jamUpload?: string;
+  creator?: string;
+  judul?: string;
+  pdfFileName?: string;
+  pdfUrl?: string;
 }
 
 async function postGasJson<T>(url: string, body: unknown): Promise<T> {
@@ -168,6 +179,7 @@ function hydrateGasDataset(raw: {
   overtime?: RawGasOvertime[];
   briefing?: RawGasBriefing[];
   issues?: RawGasIssue[];
+  pansol?: RawGasPansol[];
 }): DashboardDataset {
   const overtime: OvertimeRecord[] = [];
   (raw.overtime || []).forEach((item, idx) => {
@@ -227,7 +239,26 @@ function hydrateGasDataset(raw: {
     });
   });
 
-  return { overtime, briefing, issues };
+  const pansol: PansolRecord[] = [];
+  (raw.pansol || []).forEach((item, idx) => {
+    const dt = parseFlexibleDate(item.tanggal || '');
+    if (!dt) return;
+    pansol.push({
+      id: item.id || `gas-pa-${idx}`,
+      isoDate: formatIsoDate(dt),
+      dateObj: dt,
+      dateKey: formatDateKey(dt),
+      fullDate: formatFullDate(dt),
+      periodKey: formatPeriodKey(dt),
+      jamUpload: String(item.jamUpload || '00:00').slice(0, 5),
+      creator: String(item.creator || 'CHO TEAM').trim().toUpperCase(),
+      judul: String(item.judul || ''),
+      pdfFileName: String(item.pdfFileName || 'dokumen.pdf'),
+      pdfUrl: item.pdfUrl ? String(item.pdfUrl) : '',
+    });
+  });
+
+  return { overtime, briefing, issues, pansol };
 }
 
 export async function fetchCsvDataset(csvUrl: string): Promise<DashboardDataset> {
@@ -262,6 +293,7 @@ export async function fetchLiveDashboardData(
         overtime?: RawGasOvertime[];
         briefing?: RawGasBriefing[];
         issues?: RawGasIssue[];
+        pansol?: RawGasPansol[];
       };
       error?: string;
     }>(config.webhookUrl, {
@@ -397,13 +429,22 @@ function serializeRecordSummary(target: DeleteTarget | UpdateRecordPayload) {
       materi: r.materi,
     };
   }
+  if (target.tipe === 'issue') {
+    const r = 'record' in target ? target.record : target.original;
+    return {
+      id: r.id,
+      tanggal: r.isoDate,
+      aplikasi: r.aplikasi,
+      downtime: r.downtime,
+      rootCause: r.rootCause,
+    };
+  }
   const r = 'record' in target ? target.record : target.original;
   return {
     id: r.id,
     tanggal: r.isoDate,
-    aplikasi: r.aplikasi,
-    downtime: r.downtime,
-    rootCause: r.rootCause,
+    creator: r.creator,
+    judul: r.judul,
   };
 }
 

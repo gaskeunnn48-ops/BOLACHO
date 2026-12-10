@@ -205,5 +205,6 @@ export function createInitialDemoDataset(): DashboardDataset {
       is('demo-is-5', '2026-11-24', 'INTERNET', '13:20', 20, 'Packet loss jalur backup kantor selama proses failover.'),
       is('demo-is-6', '2026-11-15', 'SIMBA', '11:00', 30, 'Maintenance mendadak modul ticketing L2.'),
     ],
+    pansol: [],
   };
 }

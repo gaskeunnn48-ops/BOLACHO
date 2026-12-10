@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Clock3, Megaphone } from 'lucide-react';
+import { AlertTriangle, Clock3, FileText, Megaphone } from 'lucide-react';
 import { BriefingSection } from './components/BriefingSection';
 import { ExecutiveSummary } from './components/ExecutiveSummary';
 import { Header } from './components/Header';
@@ -8,11 +8,13 @@ import { KpiCards, type DashboardTab } from './components/KpiCards';
 import { LoadingTransition } from './components/LoadingTransition';
 import { LoginGateway } from './components/LoginGateway';
 import { OvertimeSection } from './components/OvertimeSection';
+import { PansolSection } from './components/PansolSection';
 import { BriefingPreviewModal } from './components/modals/BriefingPreviewModal';
 import { ConfigModal } from './components/modals/ConfigModal';
 import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
 import { EditRecordModal } from './components/modals/EditRecordModal';
 import { InputDataModal, type InputTab } from './components/modals/InputDataModal';
+import { PansolPreviewModal } from './components/modals/PansolPreviewModal';
 import { ToastContainer } from './components/modals/ToastContainer';
 import { UserManagementModal } from './components/modals/UserManagementModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -23,6 +25,7 @@ import {
   type BriefingRecord,
   type DeleteTarget,
   type EditTarget,
+  type PansolRecord,
 } from './types/dashboard';
 import { filterDatasetByPeriod } from './utils/analytics';
 
@@ -30,6 +33,7 @@ const TAB_ORDER: Record<DashboardTab, number> = {
   briefing: 0,
   overtime: 1,
   issue: 2,
+  pansol: 3,
 };
 
 function DashboardShell() {
@@ -52,6 +56,8 @@ function DashboardShell() {
   const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [previewBriefing, setPreviewBriefing] =
     useState<BriefingRecord | null>(null);
+  const [previewPansol, setPreviewPansol] =
+    useState<PansolRecord | null>(null);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
@@ -117,6 +123,7 @@ function DashboardShell() {
     briefing: null,
     overtime: null,
     issue: null,
+    pansol: null,
   });
   const [pillRect, setPillRect] = useState<{
     left: number;
@@ -143,12 +150,14 @@ function DashboardShell() {
         briefing: byPeriod.briefing.length,
         overtime: byPeriod.overtime.length,
         issue: byPeriod.issues.length,
+        pansol: (byPeriod.pansol || []).length,
       };
     }
     return {
       briefing: byPeriod.briefing.filter((r) => r.isoDate === selectedDate).length,
       overtime: byPeriod.overtime.filter((r) => r.isoDate === selectedDate).length,
       issue: byPeriod.issues.filter((r) => r.isoDate === selectedDate).length,
+      pansol: (byPeriod.pansol || []).filter((r) => r.isoDate === selectedDate).length,
     };
   }, [dataset, selectedPeriod, selectedDate]);
 
@@ -182,6 +191,12 @@ function DashboardShell() {
       label: 'Log Gangguan Aplikasi',
       count: scopedCounts.issue,
       Icon: AlertTriangle,
+    },
+    {
+      id: 'pansol',
+      label: 'Pansol',
+      count: scopedCounts.pansol,
+      Icon: FileText,
     },
   ];
 
@@ -309,6 +324,17 @@ function DashboardShell() {
                   }
                 />
               )}
+              {activeTab === 'pansol' && (
+                <PansolSection
+                  onPreviewPansol={setPreviewPansol}
+                  onEditPansol={(record) =>
+                    setEditTarget({ tipe: 'pansol', record })
+                  }
+                  onDeletePansol={(record) =>
+                    setDeleteTarget({ tipe: 'pansol', record })
+                  }
+                />
+              )}
             </div>
           </main>
 
@@ -330,6 +356,10 @@ function DashboardShell() {
       <BriefingPreviewModal
         record={previewBriefing}
         onClose={() => setPreviewBriefing(null)}
+      />
+      <PansolPreviewModal
+        record={previewPansol}
+        onClose={() => setPreviewPansol(null)}
       />
       <EditRecordModal
         target={editTarget}

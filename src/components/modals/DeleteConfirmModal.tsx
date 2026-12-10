@@ -33,6 +33,7 @@ export function DeleteConfirmModal({
     overtime: 'Konfirmasi Hapus Overtime',
     briefing: 'Konfirmasi Hapus Briefing',
     issue: 'Konfirmasi Hapus Log Gangguan',
+    pansol: 'Konfirmasi Hapus Dokumen Pansol',
   };
 
   return (
@@ -100,6 +101,19 @@ export function DeleteConfirmModal({
                   {target.record.rootCause}
                 </div>
               )}
+            </div>
+          )}
+
+          {target.tipe === 'pansol' && (
+            <div className="p-3 rounded-xl bg-[#EDF4FE] border border-[#BFD4F2] space-y-1">
+              <div className="font-extrabold text-xs sm:text-sm text-[#0F1F3D]">
+                {target.record.judul}
+              </div>
+              <div className="text-slate-700">
+                {target.record.fullDate} • {target.record.jamUpload} WIB • Creator:{' '}
+                <strong>{target.record.creator}</strong>
+              </div>
+              <div className="text-slate-500">PDF: {target.record.pdfFileName}</div>
             </div>
           )}
         </div>

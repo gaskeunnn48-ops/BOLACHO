@@ -2,7 +2,7 @@ import { useDashboard } from '../context/DashboardContext';
 import { computeKpis } from '../utils/analytics';
 import { formatHoursId, formatMonthShortName } from '../utils/dates';
 
-export type DashboardTab = 'briefing' | 'overtime' | 'issue';
+export type DashboardTab = 'briefing' | 'overtime' | 'issue' | 'pansol';
 
 interface KpiCardsProps {
   activeTab?: DashboardTab;
@@ -17,6 +17,7 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
         overtime: dataset.overtime.filter((r) => r.isoDate === selectedDate),
         briefing: dataset.briefing.filter((r) => r.isoDate === selectedDate),
         issues: dataset.issues.filter((r) => r.isoDate === selectedDate),
+        pansol: (dataset.pansol || []).filter((r) => r.isoDate === selectedDate),
       }
     : dataset;
 

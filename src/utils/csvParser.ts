@@ -267,5 +267,5 @@ export function parseGoogleSheetRows(rows: string[][]): DashboardDataset {
     }
   }
 
-  return { overtime, briefing, issues };
+  return { overtime, briefing, issues, pansol: [] };
 }

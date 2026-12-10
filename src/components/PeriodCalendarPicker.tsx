@@ -74,6 +74,10 @@ export function PeriodCalendarPicker() {
       months.add(r.periodKey);
       dates.add(r.isoDate);
     });
+    (dataset.pansol || []).forEach((r) => {
+      months.add(r.periodKey);
+      dates.add(r.isoDate);
+    });
     return { activeMonths: months, activeDates: dates };
   }, [dataset]);
 

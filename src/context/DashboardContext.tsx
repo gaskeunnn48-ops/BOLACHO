@@ -11,12 +11,14 @@ import type {
   AppendBriefingPayload,
   AppendIssuePayload,
   AppendOvertimePayload,
+  AppendPansolPayload,
   AppendRowPayload,
   BriefingRecord,
   DashboardDataset,
   DeleteTarget,
   IssueRecord,
   OvertimeRecord,
+  PansolRecord,
   PendingQueueItem,
   SyncStatus,
   UpdateRecordPayload,
@@ -67,6 +69,7 @@ interface DashboardContextValue {
   addOvertimeRows: (rows: AppendOvertimePayload[]) => Promise<void>;
   addBriefingRow: (row: AppendBriefingPayload) => Promise<void>;
   addIssueRow: (row: AppendIssuePayload) => Promise<void>;
+  addPansolRow: (row: AppendPansolPayload) => Promise<void>;
   updateRecord: (payload: UpdateRecordPayload) => Promise<void>;
   deleteRecord: (target: DeleteTarget) => Promise<void>;
   retryPendingQueue: () => Promise<void>;
@@ -125,6 +128,23 @@ function toIssueRecord(row: AppendIssuePayload): IssueRecord {
   };
 }
 
+function toPansolRecord(row: AppendPansolPayload): PansolRecord {
+  const dt = parseFlexibleDate(row.tanggal) ?? new Date();
+  return {
+    id: row.id,
+    isoDate: formatIsoDate(dt),
+    dateObj: dt,
+    dateKey: formatDateKey(dt),
+    fullDate: formatFullDate(dt),
+    periodKey: formatPeriodKey(dt),
+    jamUpload: row.jamUpload,
+    creator: row.creator.trim().toUpperCase(),
+    judul: row.judul.trim(),
+    pdfFileName: row.pdfFileName,
+    pdfUrl: row.pdfBase64,
+  };
+}
+
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const { session, canInput, canEdit, canDelete } = useAuth();
   const { showToast } = useToast();
@@ -135,7 +155,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     if (initialCfg.dataMode === 'demo') {
       return loadDemoDataset();
     }
-    return { overtime: [], briefing: [], issues: [] };
+    return { overtime: [], briefing: [], issues: [], pansol: [] };
   });
   const [selectedPeriod, setSelectedPeriodState] = useState<string>(() => {
     const initialCfg = loadConfig();
@@ -260,6 +280,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           overtime: [...prev.overtime],
           briefing: [...prev.briefing],
           issues: [...prev.issues],
+          pansol: [...(prev.pansol || [])],
         };
         rows.forEach((r) => {
           if (r.tipe === 'overtime') {
@@ -268,6 +289,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             next.briefing.unshift(toBriefingRecord(r));
           } else if (r.tipe === 'issue') {
             next.issues.unshift(toIssueRecord(r));
+          } else if (r.tipe === 'pansol') {
+            next.pansol.unshift(toPansolRecord(r));
           }
         });
         if (config.dataMode === 'demo') {
@@ -331,6 +354,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [submitRows]
   );
 
+  const addPansolRow = useCallback(
+    async (row: AppendPansolPayload) => {
+      await submitRows([row], 'Dokumen Pansol');
+    },
+    [submitRows]
+  );
+
   const updateRecord = useCallback(
     async (payload: UpdateRecordPayload) => {
       if (!canEdit) {
@@ -342,6 +372,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           overtime: [...prev.overtime],
           briefing: [...prev.briefing],
           issues: [...prev.issues],
+          pansol: [...(prev.pansol || [])],
         };
 
         if (payload.tipe === 'overtime') {
@@ -385,7 +416,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           next.briefing = next.briefing.map((r) =>
             r.id === payload.original.id ? updatedItem : r
           );
-        } else {
+        } else if (payload.tipe === 'issue') {
           const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
           const updatedItem: IssueRecord = {
             ...payload.original,
@@ -402,6 +433,24 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           next.issues = next.issues.map((r) =>
             r.id === payload.original.id ? updatedItem : r
           );
+        } else {
+          const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
+          const updatedItem: PansolRecord = {
+            ...payload.original,
+            isoDate: formatIsoDate(dt),
+            dateObj: dt,
+            dateKey: formatDateKey(dt),
+            fullDate: formatFullDate(dt),
+            periodKey: formatPeriodKey(dt),
+            jamUpload: payload.original.jamUpload,
+            creator: payload.updated.creator.trim().toUpperCase(),
+            judul: payload.updated.judul.trim(),
+            pdfFileName: payload.updated.pdfFileName,
+            pdfUrl: payload.updated.pdfBase64 || payload.updated.pdfUrl || payload.original.pdfUrl,
+          };
+          next.pansol = next.pansol.map((r) =>
+            r.id === payload.original.id ? updatedItem : r
+          );
         }
 
         if (config.dataMode === 'demo') {
@@ -415,7 +464,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           ? 'Data Overtime'
           : payload.tipe === 'briefing'
           ? 'Data Briefing'
-          : 'Log Gangguan';
+          : payload.tipe === 'issue'
+          ? 'Log Gangguan'
+          : 'Dokumen Pansol';
 
       if (config.dataMode === 'demo') {
         showToast(`${moduleLabel} berhasil diperbarui (Demo Lokal).`, 'success');
@@ -468,6 +519,10 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             target.tipe === 'issue'
               ? prev.issues.filter((r) => r.id !== target.record.id)
               : prev.issues,
+          pansol:
+            target.tipe === 'pansol'
+              ? (prev.pansol || []).filter((r) => r.id !== target.record.id)
+              : prev.pansol || [],
         };
         if (config.dataMode === 'demo') {
           saveDemoDataset(next);
@@ -480,7 +535,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           ? `Data OT ${target.record.nama}`
           : target.tipe === 'briefing'
           ? `Briefing ${target.record.dateKey}`
-          : `Log ${target.record.aplikasi}`;
+          : target.tipe === 'issue'
+          ? `Log ${target.record.aplikasi}`
+          : `Pansol ${target.record.judul}`;
 
       if (config.dataMode === 'demo') {
         showToast(`${label} dihapus.`, 'success');
@@ -591,6 +648,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         addOvertimeRows,
         addBriefingRow,
         addIssueRow,
+        addPansolRow,
         updateRecord,
         deleteRecord,
         retryPendingQueue,
