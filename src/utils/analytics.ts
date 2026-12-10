@@ -76,6 +76,11 @@ export function computeKpis(
   );
   const latestIssue = sortedIssues[0] ?? null;
 
+  const sortedPansol = [...(filtered.pansol || [])].sort((a, b) =>
+    `${b.isoDate} ${b.jamUpload}`.localeCompare(`${a.isoDate} ${a.jamUpload}`)
+  );
+  const latestPansol = sortedPansol[0] ?? null;
+
   return {
     totalHours,
     hoursMomPct,
@@ -88,6 +93,9 @@ export function computeKpis(
     issueDatesSummary,
     latestIssueDateKey: latestIssue ? latestIssue.dateKey : null,
     latestIssueApp: latestIssue ? latestIssue.aplikasi : null,
+    totalPansol: sortedPansol.length,
+    latestPansolDateKey: latestPansol ? latestPansol.dateKey : null,
+    latestPansolCreator: latestPansol ? latestPansol.creator : null,
   };
 }
 

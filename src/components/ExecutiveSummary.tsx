@@ -44,6 +44,10 @@ export function ExecutiveSummary() {
         , dan{' '}
         <strong className="font-extrabold text-[#0F1F3D]">
           {kpi.totalIssues} log gangguan aplikasi
+        </strong>
+        , dan{' '}
+        <strong className="font-extrabold text-[#0F1F3D]">
+          {kpi.totalPansol} dokumen pansol
         </strong>{' '}
         {dateObj ? 'pada ' : ''}
         <span className="font-semibold text-[#0F1F3D]">{periodLabel}</span>.

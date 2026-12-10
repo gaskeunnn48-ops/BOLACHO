@@ -36,8 +36,13 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
       ? `Terakhir ${kpi.latestIssueDateKey}, ${kpi.latestIssueApp}`
       : 'Belum ada kejadian tercatat';
 
+  const pansolSubtext =
+    kpi.latestPansolDateKey && kpi.latestPansolCreator
+      ? `Terakhir ${kpi.latestPansolDateKey}, ${kpi.latestPansolCreator}`
+      : 'Belum ada dokumen tercatat';
+
   return (
-    <section className="grid grid-cols-1 md:grid-cols-3 gap-3 page-break-inside-avoid">
+    <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 page-break-inside-avoid">
       {/* KPI 1: Sesi briefing */}
       <button
         type="button"
@@ -112,6 +117,29 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
           <span className="text-[11px] font-medium text-blue-100/85">kejadian</span>
         </div>
         <div className="mt-1 text-[10.5px] text-blue-100/80">{issueSubtext}</div>
+      </button>
+
+      {/* KPI 4: Pansol */}
+      <button
+        type="button"
+        onClick={() => onSelectTab?.('pansol')}
+        className={`rounded-2xl p-3 sm:p-3.5 text-white text-left w-full shadow-md shadow-blue-950/15 hover:brightness-105 transition ${
+          activeTab === 'pansol' ? 'ring-2 ring-white/80 ring-offset-2 ring-offset-[#EBF1FA]' : ''
+        }`}
+        style={{
+          background: 'linear-gradient(135deg, #1E3A8A 0%, #2563EB 55%, #3B82F6 100%)',
+        }}
+      >
+        <div className="text-[10.5px] font-medium text-blue-100/85">
+          Dokumen Pansol
+        </div>
+        <div className="mt-1 flex items-baseline gap-1.5">
+          <span className="text-xl sm:text-[22px] font-extrabold tracking-tight">
+            {kpi.totalPansol}
+          </span>
+          <span className="text-[11px] font-medium text-blue-100/85">dokumen</span>
+        </div>
+        <div className="mt-1 text-[10.5px] text-blue-100/80 truncate">{pansolSubtext}</div>
       </button>
     </section>
   );

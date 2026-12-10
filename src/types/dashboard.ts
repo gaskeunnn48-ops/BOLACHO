@@ -166,6 +166,9 @@ export interface KpiMetrics {
   issueDatesSummary: string;
   latestIssueDateKey: string | null;
   latestIssueApp: string | null;
+  totalPansol: number;
+  latestPansolDateKey: string | null;
+  latestPansolCreator: string | null;
 }
 
 export interface ExecutiveSummaryData {
