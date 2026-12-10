@@ -1,4 +1,13 @@
-import { Clock3, Download, ExternalLink, FileText, User, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Clock3,
+  Download,
+  ExternalLink,
+  FileText,
+  Loader2,
+  User,
+  X,
+} from 'lucide-react';
 import type { PansolRecord } from '../../types/dashboard';
 import { getPansolDownloadUrl } from '../PansolSection';
 
@@ -17,10 +26,53 @@ function getEmbedPreviewUrl(pdfUrl: string): string {
 }
 
 export function PansolPreviewModal({ record, onClose }: PansolPreviewModalProps) {
-  if (!record) return null;
+  const [blobUrl, setBlobUrl] = useState<string>('');
+  const [frameLoading, setFrameLoading] = useState<boolean>(true);
 
-  const embedUrl = getEmbedPreviewUrl(record.pdfUrl);
-  const downloadUrl = getPansolDownloadUrl(record.pdfUrl);
+  const rawUrl = record?.pdfUrl || '';
+  const isDataUrl = rawUrl.startsWith('data:');
+
+  useEffect(() => {
+    if (!isDataUrl || !rawUrl) {
+      setBlobUrl('');
+      return;
+    }
+
+    let createdUrl = '';
+    try {
+      const base64Part = rawUrl.split('base64,')[1] || '';
+      const binary = window.atob(base64Part);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      createdUrl = URL.createObjectURL(blob);
+      setBlobUrl(createdUrl);
+    } catch {
+      setBlobUrl('');
+    }
+
+    return () => {
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [isDataUrl, rawUrl]);
+
+  const embedUrl = isDataUrl ? blobUrl : getEmbedPreviewUrl(rawUrl);
+  const openUrl = isDataUrl ? blobUrl : rawUrl;
+  const downloadUrl = isDataUrl ? blobUrl : getPansolDownloadUrl(rawUrl);
+
+  useEffect(() => {
+    if (record && embedUrl) {
+      setFrameLoading(true);
+    } else {
+      setFrameLoading(false);
+    }
+  }, [record, embedUrl]);
+
+  if (!record) return null;
 
   return (
     <div
@@ -36,7 +88,7 @@ export function PansolPreviewModal({ record, onClose }: PansolPreviewModalProps)
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-bold">
                 <FileText className="w-3 h-3" />
-                Pansol PDF
+                Preview PDF Pansol
               </span>
               <span className="inline-flex items-center gap-1 text-[11px] text-blue-100">
                 <Clock3 className="w-3 h-3" />
@@ -69,38 +121,55 @@ export function PansolPreviewModal({ record, onClose }: PansolPreviewModalProps)
             </span>
           </div>
 
-          {record.pdfUrl && (
+          {(openUrl || downloadUrl) && (
             <div className="flex items-center gap-2">
-              <a
-                href={record.pdfUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white border border-[#D5E1F2] hover:border-[#3B82F6] text-[#1D4ED8] font-bold text-[11px] transition"
-              >
-                <ExternalLink className="w-3 h-3" />
-                Buka Tab Baru
-              </a>
-              <a
-                href={downloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                download={record.pdfFileName}
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bola-btn-primary font-bold text-[11px] shadow-sm transition"
-              >
-                <Download className="w-3 h-3" />
-                Download PDF
-              </a>
+              {openUrl && (
+                <a
+                  href={openUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white border border-[#D5E1F2] hover:border-[#3B82F6] text-[#1D4ED8] font-bold text-[11px] transition"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  Buka Tab Baru
+                </a>
+              )}
+              {downloadUrl && (
+                <a
+                  href={downloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download={record.pdfFileName}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bola-btn-primary font-bold text-[11px] shadow-sm transition"
+                >
+                  <Download className="w-3 h-3" />
+                  Download PDF
+                </a>
+              )}
             </div>
           )}
         </div>
 
-        <div className="flex-1 bg-slate-100 min-h-[420px] flex items-center justify-center overflow-hidden">
+        <div className="relative flex-1 bg-slate-100 min-h-[460px] flex items-center justify-center overflow-hidden">
           {embedUrl ? (
-            <iframe
-              title={record.judul}
-              src={embedUrl}
-              className="w-full h-[540px] max-h-[68vh] border-0 bg-white"
-            />
+            <>
+              {frameLoading && (
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-slate-100/90 text-[#0F1F3D]">
+                  <Loader2 className="w-6 h-6 text-[#1D4ED8] animate-spin" />
+                  <span className="text-xs font-semibold text-slate-600">
+                    Memuat pratinjau dokumen PDF...
+                  </span>
+                </div>
+              )}
+              <iframe
+                key={embedUrl}
+                title={record.judul}
+                src={embedUrl}
+                allow="autoplay"
+                onLoad={() => setFrameLoading(false)}
+                className="w-full h-[72vh] min-h-[460px] border-0 bg-white"
+              />
+            </>
           ) : (
             <div className="p-8 text-center text-xs text-slate-500">
               File PDF tidak tersedia untuk dokumen ini.

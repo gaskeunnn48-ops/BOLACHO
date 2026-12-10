@@ -364,8 +364,8 @@ export function PansolSection({
                             <button
                               type="button"
                               onClick={() => onPreviewPansol(item)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EDF4FE] hover:bg-[#DCE9FE] text-[#1D4ED8] text-[10.5px] font-bold transition max-w-[160px]"
-                              title={item.pdfFileName}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EDF4FE] hover:bg-[#DCE9FE] border border-[#BFD4F2] hover:border-[#60A5FA] text-[#1D4ED8] text-[10.5px] font-bold transition max-w-[190px]"
+                              title={`Klik untuk preview PDF: ${item.pdfFileName}`}
                             >
                               <Eye className="w-3 h-3 shrink-0" />
                               <span className="truncate">{item.pdfFileName}</span>

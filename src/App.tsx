@@ -202,6 +202,14 @@ function DashboardShell() {
 
   const initialModalTab: InputTab = activeTab;
 
+  const activePreviewPansol = useMemo(() => {
+    if (!previewPansol) return null;
+    return (
+      (dataset.pansol || []).find((p) => p.id === previewPansol.id) ??
+      previewPansol
+    );
+  }, [dataset.pansol, previewPansol]);
+
   const splashStatusText =
     splashPhase === 'fading' || initialDataReady
       ? 'Dashboard siap ditampilkan...'
@@ -358,7 +366,7 @@ function DashboardShell() {
         onClose={() => setPreviewBriefing(null)}
       />
       <PansolPreviewModal
-        record={previewPansol}
+        record={activePreviewPansol}
         onClose={() => setPreviewPansol(null)}
       />
       <EditRecordModal
