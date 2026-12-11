@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Database,
   ExternalLink,
+  GitBranch,
   LogOut,
   Plus,
   Printer,
@@ -23,12 +24,14 @@ interface HeaderProps {
   onOpenInputModal: () => void;
   onOpenConfigModal: () => void;
   onOpenUsersModal: () => void;
+  onOpenGithubModal: () => void;
 }
 
 export function Header({
   onOpenInputModal,
   onOpenConfigModal,
   onOpenUsersModal,
+  onOpenGithubModal,
 }: HeaderProps) {
   const { session, canInput, isAdmin, logout } = useAuth();
   const {
@@ -229,6 +232,17 @@ export function Header({
                     >
                       <Users className="w-3.5 h-3.5 text-[#2563EB]" />
                       Kelola User
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenGithubModal();
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
+                    >
+                      <GitBranch className="w-3.5 h-3.5 text-[#2563EB]" />
+                      Push Commit GitHub
                     </button>
                     <button
                       type="button"

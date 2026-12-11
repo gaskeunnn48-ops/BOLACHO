@@ -254,3 +254,50 @@ export type UpdateRecordPayload =
   | { tipe: 'briefing'; original: BriefingRecord; updated: UpdateBriefingPayload }
   | { tipe: 'issue'; original: IssueRecord; updated: UpdateIssuePayload }
   | { tipe: 'pansol'; original: PansolRecord; updated: UpdatePansolPayload };
+
+export interface GithubConfigState {
+  owner: string;
+  repo: string;
+  branch: string;
+  hasToken: boolean;
+}
+
+export interface GithubTreeFile {
+  path: string;
+  sha: string;
+  size: number;
+}
+
+export interface GithubCommitSummary {
+  sha: string;
+  message: string;
+  author: string;
+  date: string;
+  url: string;
+}
+
+export type GithubPushMode = 'direct' | 'pr';
+
+export interface GithubPushPayload {
+  path: string;
+  content?: string;
+  contentBase64?: string;
+  sha?: string;
+  message: string;
+  mode: GithubPushMode;
+  baseBranch?: string;
+  branchName?: string;
+  prTitle?: string;
+}
+
+export interface GithubPushResult {
+  ok: boolean;
+  mode?: GithubPushMode;
+  branch?: string;
+  commitSha?: string;
+  commitUrl?: string;
+  fileUrl?: string;
+  prNumber?: number;
+  prUrl?: string;
+  error?: string;
+}

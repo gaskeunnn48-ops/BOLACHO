@@ -13,6 +13,7 @@ import { BriefingPreviewModal } from './components/modals/BriefingPreviewModal';
 import { ConfigModal } from './components/modals/ConfigModal';
 import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
 import { EditRecordModal } from './components/modals/EditRecordModal';
+import { GithubPushModal } from './components/modals/GithubPushModal';
 import { InputDataModal, type InputTab } from './components/modals/InputDataModal';
 import { PansolPreviewModal } from './components/modals/PansolPreviewModal';
 import { ToastContainer } from './components/modals/ToastContainer';
@@ -37,7 +38,7 @@ const TAB_ORDER: Record<DashboardTab, number> = {
 };
 
 function DashboardShell() {
-  const { session } = useAuth();
+  const { session, isAdmin } = useAuth();
   const {
     dataset,
     config,
@@ -54,6 +55,7 @@ function DashboardShell() {
   const [inputModalOpen, setInputModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [usersModalOpen, setUsersModalOpen] = useState(false);
+  const [githubModalOpen, setGithubModalOpen] = useState(false);
   const [previewBriefing, setPreviewBriefing] =
     useState<BriefingRecord | null>(null);
   const [previewPansol, setPreviewPansol] =
@@ -229,6 +231,7 @@ function DashboardShell() {
             onOpenInputModal={() => setInputModalOpen(true)}
             onOpenConfigModal={() => setConfigModalOpen(true)}
             onOpenUsersModal={() => setUsersModalOpen(true)}
+            onOpenGithubModal={() => setGithubModalOpen(true)}
           />
 
           <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-6 lg:px-8 pb-7 space-y-3.5">
@@ -382,6 +385,10 @@ function DashboardShell() {
       <UserManagementModal
         open={usersModalOpen}
         onClose={() => setUsersModalOpen(false)}
+      />
+      <GithubPushModal
+        open={githubModalOpen && isAdmin}
+        onClose={() => setGithubModalOpen(false)}
       />
       {session && (
         <LoadingTransition

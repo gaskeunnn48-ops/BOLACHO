@@ -5,6 +5,11 @@ import type {
   BriefingRecord,
   DashboardDataset,
   DeleteTarget,
+  GithubCommitSummary,
+  GithubConfigState,
+  GithubPushPayload,
+  GithubPushResult,
+  GithubTreeFile,
   IssueRecord,
   ManagedUser,
   OvertimeRecord,
@@ -522,5 +527,96 @@ export async function deleteUserApi(
     action: 'deleteUser',
     token,
     username,
+  });
+}
+
+export interface GithubConfigResponse {
+  ok: boolean;
+  config?: GithubConfigState;
+  error?: string;
+}
+
+export async function getGithubConfigApi(
+  config: AppConfig,
+  token: string
+): Promise<GithubConfigResponse> {
+  return postGasJson<GithubConfigResponse>(config.webhookUrl, {
+    action: 'getGithubConfig',
+    token,
+  });
+}
+
+export async function saveGithubConfigApi(
+  config: AppConfig,
+  token: string,
+  payload: {
+    owner: string;
+    repo: string;
+    branch: string;
+    token?: string;
+    clearToken?: boolean;
+  }
+): Promise<GithubConfigResponse> {
+  return postGasJson<GithubConfigResponse>(config.webhookUrl, {
+    action: 'saveGithubConfig',
+    token,
+    ...payload,
+  });
+}
+
+export interface GithubFilesResponse {
+  ok: boolean;
+  branch?: string;
+  files?: GithubTreeFile[];
+  commits?: GithubCommitSummary[];
+  error?: string;
+}
+
+export async function listGithubFilesApi(
+  config: AppConfig,
+  token: string,
+  branch?: string
+): Promise<GithubFilesResponse> {
+  return postGasJson<GithubFilesResponse>(config.webhookUrl, {
+    action: 'listGithubFiles',
+    token,
+    branch,
+  });
+}
+
+export interface GithubFileContentResponse {
+  ok: boolean;
+  path?: string;
+  sha?: string;
+  size?: number;
+  content?: string;
+  isBinary?: boolean;
+  htmlUrl?: string;
+  error?: string;
+}
+
+export async function getGithubFileApi(
+  config: AppConfig,
+  token: string,
+  path: string,
+  branch?: string
+): Promise<GithubFileContentResponse> {
+  return postGasJson<GithubFileContentResponse>(config.webhookUrl, {
+    action: 'getGithubFile',
+    token,
+    path,
+    branch,
+  });
+}
+
+export async function pushGithubCommitApi(
+  config: AppConfig,
+  token: string,
+  payload: GithubPushPayload
+): Promise<GithubPushResult> {
+  return postGasJson<GithubPushResult>(config.webhookUrl, {
+    action: 'pushGithubCommit',
+    token,
+    ...payload,
   });
 }

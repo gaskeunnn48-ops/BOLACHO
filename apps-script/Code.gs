@@ -445,7 +445,7 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.2',
+        version: '2.3',
         spreadsheet: ss.getName(),
         tabs: {
           overtime: otSheet ? Math.max(0, otSheet.getLastRow() - 1) : 0,
@@ -617,6 +617,48 @@ function doPost(e) {
         deleted: deletedRecCount,
         timestamp: new Date().toISOString()
       });
+    }
+
+    if (action === 'getGithubConfig') {
+      var ghCfgAuth = verifySession(payload.token, ['admin']);
+      if (!ghCfgAuth.ok) return jsonResponse(ghCfgAuth);
+      return jsonResponse(getGithubConfigAction());
+    }
+
+    if (action === 'saveGithubConfig') {
+      var ghSaveAuth = verifySession(payload.token, ['admin']);
+      if (!ghSaveAuth.ok) return jsonResponse(ghSaveAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      return jsonResponse(saveGithubConfigAction(payload));
+    }
+
+    if (action === 'listGithubFiles') {
+      var ghListAuth = verifySession(payload.token, ['admin']);
+      if (!ghListAuth.ok) return jsonResponse(ghListAuth);
+      return jsonResponse(listGithubFilesAction(payload));
+    }
+
+    if (action === 'getGithubFile') {
+      var ghReadAuth = verifySession(payload.token, ['admin']);
+      if (!ghReadAuth.ok) return jsonResponse(ghReadAuth);
+      return jsonResponse(getGithubFileAction(payload));
+    }
+
+    if (action === 'pushGithubCommit') {
+      var ghPushAuth = verifySession(payload.token, ['admin']);
+      if (!ghPushAuth.ok) return jsonResponse(ghPushAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      return jsonResponse(pushGithubCommitAction(payload, ghPushAuth.session.username));
     }
 
     return jsonResponse({ ok: false, error: 'Action POST tidak dikenal: ' + action });
@@ -1527,5 +1569,409 @@ function readAllDashboardData(ss) {
     briefing: briefing,
     issues: issues,
     pansol: pansol
+  };
+}
+
+/**
+ * Jalankan SEKALI di Apps Script Editor untuk menyetujui izin akses UrlFetchApp (GitHub REST API).
+ */
+function authorizeExternalAccess() {
+  var res = UrlFetchApp.fetch('https://api.github.com/zen', { muteHttpExceptions: true });
+  Logger.log('Otorisasi akses eksternal OK (HTTP ' + res.getResponseCode() + '): ' + res.getContentText());
+}
+
+function getGithubSettings(props) {
+  return {
+    owner: String(props.getProperty('GITHUB_OWNER') || 'gaskeunnn48-ops').trim(),
+    repo: String(props.getProperty('GITHUB_REPO') || 'BOLACHO').trim(),
+    branch: String(props.getProperty('GITHUB_BRANCH') || 'main').trim(),
+    token: String(props.getProperty('GITHUB_TOKEN') || '').trim()
+  };
+}
+
+function sanitizeRepoPath(rawPath) {
+  var cleaned = String(rawPath || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleaned || cleaned.length > 260) return '';
+  if (cleaned.indexOf('..') !== -1 || cleaned.indexOf('.git/') === 0 || cleaned === '.git') return '';
+  if (/[\r\n\0]/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function sanitizeBranchName(rawName) {
+  var cleaned = String(rawName || '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-zA-Z0-9._/-]/g, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (!cleaned || cleaned.indexOf('..') !== -1) return '';
+  return cleaned;
+}
+
+function encodeRepoPath(path) {
+  var parts = String(path || '').split('/');
+  var encoded = [];
+  for (var i = 0; i < parts.length; i++) {
+    encoded.push(encodeURIComponent(parts[i]));
+  }
+  return encoded.join('/');
+}
+
+function encodeUtf8ToBase64(text) {
+  var bytes = Utilities.newBlob(String(text || ''), 'text/plain; charset=UTF-8').getBytes();
+  return Utilities.base64Encode(bytes);
+}
+
+function decodeBase64ToUtf8(b64) {
+  var cleaned = String(b64 || '').replace(/\s+/g, '');
+  var bytes = Utilities.base64Decode(cleaned);
+  return Utilities.newBlob(bytes).getDataAsString('UTF-8');
+}
+
+function isLikelyTextFile(path, rawText) {
+  var lower = String(path || '').toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|ico|pdf|zip|woff2?|ttf|eot|mp4|mp3)$/i.test(lower)) {
+    return false;
+  }
+  if (rawText.indexOf('\u0000') !== -1) return false;
+  return true;
+}
+
+function githubApiRequest(method, endpoint, token, bodyObj) {
+  var headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'BOLA-CHO-AppsScript'
+  };
+  if (token) {
+    headers.Authorization = 'Bearer ' + token;
+  }
+
+  var options = {
+    method: method,
+    headers: headers,
+    muteHttpExceptions: true
+  };
+  if (bodyObj !== undefined && bodyObj !== null) {
+    options.contentType = 'application/json';
+    options.payload = JSON.stringify(bodyObj);
+  }
+
+  var res = UrlFetchApp.fetch('https://api.github.com' + endpoint, options);
+  var status = res.getResponseCode();
+  var text = res.getContentText();
+  var data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch (err) {
+    data = { message: text };
+  }
+
+  return {
+    ok: status >= 200 && status < 300,
+    status: status,
+    data: data,
+    error: data && data.message ? String(data.message) : 'GitHub HTTP ' + status
+  };
+}
+
+function getGithubConfigAction() {
+  var props = PropertiesService.getScriptProperties();
+  var cfg = getGithubSettings(props);
+  return {
+    ok: true,
+    config: {
+      owner: cfg.owner,
+      repo: cfg.repo,
+      branch: cfg.branch,
+      hasToken: Boolean(cfg.token)
+    }
+  };
+}
+
+function saveGithubConfigAction(payload) {
+  var props = PropertiesService.getScriptProperties();
+  var current = getGithubSettings(props);
+  var owner = String((payload && payload.owner) || current.owner).trim();
+  var repo = String((payload && payload.repo) || current.repo).trim();
+  var branch = sanitizeBranchName((payload && payload.branch) || current.branch) || 'main';
+  var newToken = String((payload && payload.token) || '').trim();
+  var clearToken = Boolean(payload && payload.clearToken);
+
+  if (!owner || !repo) {
+    return { ok: false, error: 'Owner dan nama repository GitHub wajib diisi.' };
+  }
+
+  var finalToken = clearToken ? '' : (newToken || current.token);
+  if (finalToken) {
+    var verifyRes = githubApiRequest(
+      'GET',
+      '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo),
+      finalToken
+    );
+    if (!verifyRes.ok) {
+      return {
+        ok: false,
+        error: 'Gagal mengakses repo GitHub: ' + verifyRes.error + ' (HTTP ' + verifyRes.status + ')'
+      };
+    }
+  }
+
+  props.setProperty('GITHUB_OWNER', owner);
+  props.setProperty('GITHUB_REPO', repo);
+  props.setProperty('GITHUB_BRANCH', branch);
+  if (clearToken) {
+    props.deleteProperty('GITHUB_TOKEN');
+  } else if (newToken) {
+    props.setProperty('GITHUB_TOKEN', newToken);
+  }
+
+  return {
+    ok: true,
+    config: {
+      owner: owner,
+      repo: repo,
+      branch: branch,
+      hasToken: Boolean(finalToken)
+    }
+  };
+}
+
+function listGithubFilesAction(payload) {
+  var props = PropertiesService.getScriptProperties();
+  var cfg = getGithubSettings(props);
+  if (!cfg.token) {
+    return {
+      ok: false,
+      error: 'GitHub Token belum dikonfigurasi. Buka Pengaturan GitHub terlebih dahulu.'
+    };
+  }
+
+  var branch = sanitizeBranchName((payload && payload.branch) || cfg.branch) || cfg.branch;
+  var base = '/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo);
+
+  var treeRes = githubApiRequest(
+    'GET',
+    base + '/git/trees/' + encodeURIComponent(branch) + '?recursive=1',
+    cfg.token
+  );
+  if (!treeRes.ok) {
+    return {
+      ok: false,
+      error: 'Gagal memuat daftar file GitHub: ' + treeRes.error
+    };
+  }
+
+  var rawTree = Array.isArray(treeRes.data && treeRes.data.tree) ? treeRes.data.tree : [];
+  var files = [];
+  for (var i = 0; i < rawTree.length; i++) {
+    var item = rawTree[i];
+    if (item && item.type === 'blob') {
+      files.push({
+        path: item.path,
+        sha: item.sha,
+        size: Number(item.size) || 0
+      });
+    }
+  }
+
+  var commitsRes = githubApiRequest(
+    'GET',
+    base + '/commits?sha=' + encodeURIComponent(branch) + '&per_page=5',
+    cfg.token
+  );
+  var commits = [];
+  if (commitsRes.ok && Array.isArray(commitsRes.data)) {
+    for (var c = 0; c < commitsRes.data.length; c++) {
+      var cm = commitsRes.data[c];
+      commits.push({
+        sha: String(cm.sha || '').slice(0, 7),
+        message: String((cm.commit && cm.commit.message) || '').split('\n')[0],
+        author: String((cm.commit && cm.commit.author && cm.commit.author.name) || ''),
+        date: String((cm.commit && cm.commit.author && cm.commit.author.date) || ''),
+        url: String(cm.html_url || '')
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    branch: branch,
+    files: files,
+    commits: commits
+  };
+}
+
+function getGithubFileAction(payload) {
+  var props = PropertiesService.getScriptProperties();
+  var cfg = getGithubSettings(props);
+  if (!cfg.token) {
+    return { ok: false, error: 'GitHub Token belum dikonfigurasi.' };
+  }
+
+  var path = sanitizeRepoPath(payload && payload.path);
+  if (!path) {
+    return { ok: false, error: 'Path file tidak valid.' };
+  }
+
+  var branch = sanitizeBranchName((payload && payload.branch) || cfg.branch) || cfg.branch;
+  var base = '/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo);
+  var res = githubApiRequest(
+    'GET',
+    base + '/contents/' + encodeRepoPath(path) + '?ref=' + encodeURIComponent(branch),
+    cfg.token
+  );
+
+  if (!res.ok) {
+    return { ok: false, error: 'Gagal membaca file: ' + res.error };
+  }
+
+  var rawB64 = String((res.data && res.data.content) || '');
+  var decoded = rawB64 ? decodeBase64ToUtf8(rawB64) : '';
+  var textSafe = isLikelyTextFile(path, decoded);
+
+  return {
+    ok: true,
+    path: String(res.data.path || path),
+    sha: String(res.data.sha || ''),
+    size: Number(res.data.size) || 0,
+    content: textSafe ? decoded : '',
+    isBinary: !textSafe,
+    htmlUrl: String(res.data.html_url || '')
+  };
+}
+
+function pushGithubCommitAction(payload, actorUsername) {
+  var props = PropertiesService.getScriptProperties();
+  var cfg = getGithubSettings(props);
+  if (!cfg.token) {
+    return { ok: false, error: 'GitHub Token belum dikonfigurasi.' };
+  }
+
+  var path = sanitizeRepoPath(payload && payload.path);
+  if (!path) {
+    return { ok: false, error: 'Path file tidak valid.' };
+  }
+
+  var message = String((payload && payload.message) || '').trim();
+  if (!message) {
+    return { ok: false, error: 'Pesan commit wajib diisi.' };
+  }
+
+  var mode = String((payload && payload.mode) || 'direct').toLowerCase() === 'pr' ? 'pr' : 'direct';
+  var baseBranch = sanitizeBranchName((payload && payload.baseBranch) || cfg.branch) || cfg.branch;
+  var base = '/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo);
+
+  var b64Content = '';
+  if (payload && payload.contentBase64) {
+    var rawUploaded = String(payload.contentBase64);
+    b64Content = rawUploaded.indexOf('base64,') !== -1 ? rawUploaded.split('base64,')[1] : rawUploaded;
+  } else {
+    b64Content = encodeUtf8ToBase64(String((payload && payload.content) || ''));
+  }
+
+  var targetBranch = baseBranch;
+  if (mode === 'pr') {
+    var tz = 'Asia/Jakarta';
+    var defaultBranch = 'admin-' + Utilities.formatDate(new Date(), tz, 'yyyyMMdd-HHmmss');
+    targetBranch = sanitizeBranchName((payload && payload.branchName) || '') || defaultBranch;
+
+    if (targetBranch === baseBranch) {
+      return { ok: false, error: 'Nama branch PR tidak boleh sama dengan branch utama.' };
+    }
+
+    var refRes = githubApiRequest(
+      'GET',
+      base + '/git/ref/heads/' + encodeURIComponent(baseBranch),
+      cfg.token
+    );
+    if (!refRes.ok || !refRes.data || !refRes.data.object || !refRes.data.object.sha) {
+      return { ok: false, error: 'Gagal membaca HEAD branch ' + baseBranch + ': ' + refRes.error };
+    }
+
+    var createRefRes = githubApiRequest('POST', base + '/git/refs', cfg.token, {
+      ref: 'refs/heads/' + targetBranch,
+      sha: refRes.data.object.sha
+    });
+    if (!createRefRes.ok && createRefRes.status !== 422) {
+      return { ok: false, error: 'Gagal membuat branch baru "' + targetBranch + '": ' + createRefRes.error };
+    }
+  }
+
+  // Ambil SHA file terbaru pada targetBranch jika file sudah ada
+  var existingRes = githubApiRequest(
+    'GET',
+    base + '/contents/' + encodeRepoPath(path) + '?ref=' + encodeURIComponent(targetBranch),
+    cfg.token
+  );
+  var existingSha =
+    existingRes.ok && existingRes.data && existingRes.data.sha
+      ? String(existingRes.data.sha)
+      : String((payload && payload.sha) || '');
+
+  var putBody = {
+    message: message + ' [Admin: ' + actorUsername + ']',
+    content: b64Content,
+    branch: targetBranch
+  };
+  if (existingSha) {
+    putBody.sha = existingSha;
+  }
+
+  var putRes = githubApiRequest(
+    'PUT',
+    base + '/contents/' + encodeRepoPath(path),
+    cfg.token,
+    putBody
+  );
+  if (!putRes.ok) {
+    return {
+      ok: false,
+      error: 'Gagal commit ke GitHub: ' + putRes.error + ' (HTTP ' + putRes.status + ')'
+    };
+  }
+
+  var commitObj = (putRes.data && putRes.data.commit) || {};
+  var contentObj = (putRes.data && putRes.data.content) || {};
+
+  if (mode === 'pr') {
+    var prTitle = String((payload && payload.prTitle) || message).trim();
+    var prRes = githubApiRequest('POST', base + '/pulls', cfg.token, {
+      title: prTitle,
+      head: targetBranch,
+      base: baseBranch,
+      body:
+        'Perubahan pada `' +
+        path +
+        '` dikirim melalui menu Administrator BOLA oleh `' +
+        actorUsername +
+        '`.'
+    });
+
+    if (!prRes.ok) {
+      return {
+        ok: false,
+        error: 'Commit berhasil di branch "' + targetBranch + '", tetapi gagal membuat Pull Request: ' + prRes.error
+      };
+    }
+
+    return {
+      ok: true,
+      mode: 'pr',
+      branch: targetBranch,
+      commitSha: String(commitObj.sha || '').slice(0, 7),
+      commitUrl: String(commitObj.html_url || ''),
+      fileUrl: String(contentObj.html_url || ''),
+      prNumber: prRes.data && prRes.data.number,
+      prUrl: String((prRes.data && prRes.data.html_url) || '')
+    };
+  }
+
+  return {
+    ok: true,
+    mode: 'direct',
+    branch: targetBranch,
+    commitSha: String(commitObj.sha || '').slice(0, 7),
+    commitUrl: String(commitObj.html_url || ''),
+    fileUrl: String(contentObj.html_url || '')
   };
 }
