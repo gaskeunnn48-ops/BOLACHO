@@ -1,8 +1,10 @@
 import { useDashboard } from '../context/DashboardContext';
-import { computeKpis } from '../utils/analytics';
+import type { DashboardTab } from '../types/dashboard';
+import { computeKpis, filterDatasetByPeriod } from '../utils/analytics';
+import { CUSTOM_MENU_COLOR_STYLES } from '../utils/customMenus';
 import { formatHoursId, formatMonthShortName } from '../utils/dates';
 
-export type DashboardTab = 'briefing' | 'overtime' | 'issue' | 'pansol';
+export type { DashboardTab };
 
 interface KpiCardsProps {
   activeTab?: DashboardTab;
@@ -10,7 +12,7 @@ interface KpiCardsProps {
 }
 
 export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
-  const { dataset, selectedPeriod, selectedDate } = useDashboard();
+  const { dataset, customMenus, selectedPeriod, selectedDate } = useDashboard();
 
   const scopedDataset = selectedDate
     ? {
@@ -20,6 +22,11 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
         pansol: (dataset.pansol || []).filter((r) => r.isoDate === selectedDate),
       }
     : dataset;
+
+  const periodFilteredDataset = filterDatasetByPeriod(
+    dataset,
+    selectedDate ? 'ALL' : selectedPeriod
+  );
 
   const kpi = computeKpis(scopedDataset, selectedDate ? 'ALL' : selectedPeriod);
 
@@ -141,6 +148,58 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
         </div>
         <div className="mt-1 text-[10.5px] text-blue-100/80 truncate">{pansolSubtext}</div>
       </button>
+
+      {/* Dynamic Custom Menu KPI Cards */}
+      {customMenus.map((menu) => {
+        const rawList = (periodFilteredDataset.customRecords || {})[menu.id] || [];
+        const scopedList = selectedDate
+          ? rawList.filter((r) => r.isoDate === selectedDate)
+          : rawList;
+        const latestRec = [...scopedList].sort((a, b) =>
+          b.isoDate.localeCompare(a.isoDate)
+        )[0];
+        const firstField = menu.fields.find(
+          (f) => f.type !== 'pdf' && f.type !== 'image' && f.type !== 'auto_time'
+        );
+        const latestPreview =
+          latestRec && firstField ? latestRec.values[firstField.key] || '' : '';
+        const customSubtext = latestRec
+          ? `Terakhir ${latestRec.dateKey}${latestPreview ? `, ${latestPreview}` : ''}`
+          : 'Belum ada data tercatat';
+        const tabKey: DashboardTab = `custom:${menu.id}`;
+        const gradient =
+          CUSTOM_MENU_COLOR_STYLES[menu.color]?.gradient ??
+          CUSTOM_MENU_COLOR_STYLES.royal.gradient;
+
+        return (
+          <button
+            key={menu.id}
+            type="button"
+            onClick={() => onSelectTab?.(tabKey)}
+            className={`rounded-2xl p-3 sm:p-3.5 text-white text-left w-full shadow-md shadow-blue-950/15 hover:brightness-105 transition ${
+              activeTab === tabKey
+                ? 'ring-2 ring-white/80 ring-offset-2 ring-offset-[#EBF1FA]'
+                : ''
+            }`}
+            style={{ background: gradient }}
+          >
+            <div className="text-[10.5px] font-medium text-blue-100/85 truncate">
+              {menu.name}
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-xl sm:text-[22px] font-extrabold tracking-tight">
+                {scopedList.length}
+              </span>
+              <span className="text-[11px] font-medium text-blue-100/85 truncate">
+                {menu.unitLabel || 'data'}
+              </span>
+            </div>
+            <div className="mt-1 text-[10.5px] text-blue-100/80 truncate">
+              {customSubtext}
+            </div>
+          </button>
+        );
+      })}
     </section>
   );
 }

@@ -12,6 +12,72 @@ export type ShiftCode = 'FAG' | 'FAK' | 'FAS' | 'FBE' | 'FBM' | 'FCK' | 'FCO' | 
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
+export type DashboardTab = 'briefing' | 'overtime' | 'issue' | 'pansol' | `custom:${string}`;
+
+export type CustomFieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'select'
+  | 'time'
+  | 'auto_time'
+  | 'pdf'
+  | 'image';
+
+export type CustomMenuIconKey =
+  | 'folder'
+  | 'clipboard'
+  | 'file'
+  | 'check'
+  | 'wrench'
+  | 'users'
+  | 'bookmark'
+  | 'layers';
+
+export type CustomMenuColorKey = 'royal' | 'navy' | 'sky' | 'indigo' | 'teal';
+
+export interface CustomFieldDef {
+  key: string;
+  label: string;
+  type: CustomFieldType;
+  required?: boolean;
+  options?: string[];
+  placeholder?: string;
+  colIndex?: number;
+}
+
+export interface CustomMenuDef {
+  id: string;
+  name: string;
+  sheetName: string;
+  description?: string;
+  unitLabel: string;
+  icon: CustomMenuIconKey;
+  color: CustomMenuColorKey;
+  fields: CustomFieldDef[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CustomRecord {
+  id: string;
+  menuId: string;
+  isoDate: string;
+  dateObj: Date;
+  dateKey: string;
+  fullDate: string;
+  periodKey: string;
+  values: Record<string, string>;
+  createdAt?: string;
+  createdBy?: string;
+}
+
+export interface CustomFileUpload {
+  base64: string;
+  fileName: string;
+  mimeType: string;
+}
+
 export interface OvertimeRecord {
   id: string;
   isoDate: string; // YYYY-MM-DD
@@ -72,6 +138,8 @@ export interface DashboardDataset {
   briefing: BriefingRecord[];
   issues: IssueRecord[];
   pansol: PansolRecord[];
+  customMenus?: CustomMenuDef[];
+  customRecords?: Record<string, CustomRecord[]>;
 }
 
 export interface AppConfig {
@@ -136,11 +204,21 @@ export interface AppendPansolPayload {
   pdfMimeType: string;
 }
 
+export interface AppendCustomPayload {
+  id: string;
+  tipe: 'custom';
+  menuId: string;
+  tanggal: string;
+  values: Record<string, string>;
+  files?: Record<string, CustomFileUpload>;
+}
+
 export type AppendRowPayload =
   | AppendOvertimePayload
   | AppendBriefingPayload
   | AppendIssuePayload
-  | AppendPansolPayload;
+  | AppendPansolPayload
+  | AppendCustomPayload;
 
 export interface PendingQueueItem {
   id: string;
@@ -203,7 +281,8 @@ export type RecordTarget =
   | { tipe: 'overtime'; record: OvertimeRecord }
   | { tipe: 'briefing'; record: BriefingRecord }
   | { tipe: 'issue'; record: IssueRecord }
-  | { tipe: 'pansol'; record: PansolRecord };
+  | { tipe: 'pansol'; record: PansolRecord }
+  | { tipe: 'custom'; menu: CustomMenuDef; record: CustomRecord };
 
 export type EditTarget = RecordTarget;
 export type DeleteTarget = RecordTarget;
@@ -249,11 +328,18 @@ export interface UpdatePansolPayload {
   pdfMimeType?: string;
 }
 
+export interface UpdateCustomPayload {
+  tanggal: string;
+  values: Record<string, string>;
+  files?: Record<string, CustomFileUpload>;
+}
+
 export type UpdateRecordPayload =
   | { tipe: 'overtime'; original: OvertimeRecord; updated: UpdateOvertimePayload }
   | { tipe: 'briefing'; original: BriefingRecord; updated: UpdateBriefingPayload }
   | { tipe: 'issue'; original: IssueRecord; updated: UpdateIssuePayload }
-  | { tipe: 'pansol'; original: PansolRecord; updated: UpdatePansolPayload };
+  | { tipe: 'pansol'; original: PansolRecord; updated: UpdatePansolPayload }
+  | { tipe: 'custom'; menuId: string; original: CustomRecord; updated: UpdateCustomPayload };
 
 export interface GithubConfigState {
   owner: string;

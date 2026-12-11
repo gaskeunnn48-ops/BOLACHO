@@ -8,7 +8,7 @@ import {
 } from '../utils/dates';
 
 export function ExecutiveSummary() {
-  const { dataset, selectedPeriod, selectedDate } = useDashboard();
+  const { dataset, customMenus, selectedPeriod, selectedDate } = useDashboard();
 
   const scopedDataset = selectedDate
     ? {
@@ -19,9 +19,22 @@ export function ExecutiveSummary() {
       }
     : filterDatasetByPeriod(dataset, selectedPeriod);
 
+  const periodDataset = filterDatasetByPeriod(
+    dataset,
+    selectedDate ? 'ALL' : selectedPeriod
+  );
+
   const kpi = selectedDate
     ? computeKpis(scopedDataset, 'ALL')
     : computeKpis(dataset, selectedPeriod);
+
+  const customSummaries = customMenus.map((menu) => {
+    const rawList = (periodDataset.customRecords || {})[menu.id] || [];
+    const count = selectedDate
+      ? rawList.filter((r) => r.isoDate === selectedDate).length
+      : rawList.length;
+    return { id: menu.id, name: menu.name, unit: menu.unitLabel || 'data', count };
+  });
 
   const dateObj = selectedDate ? parseFlexibleDate(selectedDate) : null;
   const periodLabel = dateObj
@@ -48,7 +61,15 @@ export function ExecutiveSummary() {
         , dan{' '}
         <strong className="font-extrabold text-[#0F1F3D]">
           {kpi.totalPansol} dokumen pansol
-        </strong>{' '}
+        </strong>
+        {customSummaries.map((cs) => (
+          <span key={cs.id}>
+            , serta{' '}
+            <strong className="font-extrabold text-[#0F1F3D]">
+              {cs.count} {cs.unit} {cs.name}
+            </strong>
+          </span>
+        ))}{' '}
         {dateObj ? 'pada ' : ''}
         <span className="font-semibold text-[#0F1F3D]">{periodLabel}</span>.
       </p>

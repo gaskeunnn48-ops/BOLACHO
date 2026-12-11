@@ -14,6 +14,9 @@ export function getAvailablePeriods(dataset: DashboardDataset): string[] {
   dataset.briefing.forEach((r) => set.add(r.periodKey));
   dataset.issues.forEach((r) => set.add(r.periodKey));
   (dataset.pansol || []).forEach((r) => set.add(r.periodKey));
+  Object.values(dataset.customRecords || {}).forEach((list) => {
+    list.forEach((r) => set.add(r.periodKey));
+  });
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
@@ -22,11 +25,21 @@ export function filterDatasetByPeriod(
   period: string
 ): DashboardDataset {
   if (!period || period === 'ALL') return dataset;
+  const rawCustomRecords = dataset.customRecords || {};
+  const filteredCustomRecords: NonNullable<DashboardDataset['customRecords']> = {};
+  Object.keys(rawCustomRecords).forEach((menuId) => {
+    filteredCustomRecords[menuId] = (rawCustomRecords[menuId] || []).filter(
+      (r) => r.periodKey === period
+    );
+  });
+
   return {
     overtime: dataset.overtime.filter((r) => r.periodKey === period),
     briefing: dataset.briefing.filter((r) => r.periodKey === period),
     issues: dataset.issues.filter((r) => r.periodKey === period),
     pansol: (dataset.pansol || []).filter((r) => r.periodKey === period),
+    customMenus: dataset.customMenus || [],
+    customRecords: filteredCustomRecords,
   };
 }
 

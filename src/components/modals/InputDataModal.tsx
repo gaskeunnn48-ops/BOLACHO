@@ -14,8 +14,9 @@ import {
 } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import { useToast } from '../../context/ToastContext';
-import type { ShiftCode } from '../../types/dashboard';
+import type { CustomFileUpload, DashboardTab, ShiftCode } from '../../types/dashboard';
 import { parseBulkOvertimeText } from '../../utils/bulkPaste';
+import { getCustomMenuIcon, getCustomMenuIdFromTab, isCustomTab } from '../../utils/customMenus';
 import { formatHoursId, formatIsoDate } from '../../utils/dates';
 import { resizeImageFileToDataUrl } from '../../utils/imageResize';
 import {
@@ -28,7 +29,7 @@ import {
 } from '../../utils/shifts';
 import { BolaLogo } from '../BolaLogo';
 
-export type InputTab = 'briefing' | 'overtime' | 'issue' | 'pansol';
+export type InputTab = DashboardTab;
 
 function getCurrentHhMm(): string {
   const now = new Date();
@@ -54,8 +55,15 @@ export function InputDataModal({
   initialTab = 'briefing',
   onClose,
 }: InputDataModalProps) {
-  const { addOvertimeRows, addBriefingRow, addIssueRow, addPansolRow, customLogo } =
-    useDashboard();
+  const {
+    customMenus,
+    addOvertimeRows,
+    addBriefingRow,
+    addIssueRow,
+    addPansolRow,
+    addCustomRow,
+    customLogo,
+  } = useDashboard();
   const { showToast } = useToast();
 
   const todayIso = formatIsoDate(new Date());
@@ -105,12 +113,40 @@ export function InputDataModal({
     sizeLabel: string;
   } | null>(null);
 
+  // Custom menu input state
+  const [cmDate, setCmDate] = useState(todayIso);
+  const [cmValues, setCmValues] = useState<Record<string, string>>({});
+  const [cmFiles, setCmFiles] = useState<Record<string, CustomFileUpload>>({});
+
+  const activeCustomMenu = useMemo(() => {
+    if (!isCustomTab(activeTab)) return null;
+    const id = getCustomMenuIdFromTab(activeTab);
+    return customMenus.find((m) => m.id === id) ?? null;
+  }, [activeTab, customMenus]);
+
   useEffect(() => {
     if (open) {
       setActiveTab(initialTab);
       setPaJamUpload(getCurrentHhMm());
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!activeCustomMenu) return;
+    const initialVals: Record<string, string> = {};
+    activeCustomMenu.fields.forEach((f) => {
+      if (f.type === 'select' && f.options && f.options.length > 0) {
+        initialVals[f.key] = f.options[0];
+      } else if (f.type === 'auto_time') {
+        initialVals[f.key] = getCurrentHhMm();
+      } else {
+        initialVals[f.key] = '';
+      }
+    });
+    setCmDate(formatIsoDate(new Date()));
+    setCmValues(initialVals);
+    setCmFiles({});
+  }, [activeCustomMenu, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -316,6 +352,115 @@ export function InputDataModal({
     e.target.value = '';
   };
 
+  const handleCustomPdfChange = (
+    fieldKey: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      showToast('Hanya file PDF (.pdf) yang diperbolehkan.', 'error');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Ukuran PDF maksimal 10 MB.', 'error');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (dataUrl) {
+        setCmFiles((prev) => ({
+          ...prev,
+          [fieldKey]: {
+            base64: dataUrl,
+            fileName: file.name,
+            mimeType: 'application/pdf',
+          },
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleCustomImageChange = async (
+    fieldKey: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const resized = await resizeImageFileToDataUrl(file, 1024, 0.82);
+      setCmFiles((prev) => ({
+        ...prev,
+        [fieldKey]: {
+          base64: resized.dataUrl,
+          fileName: resized.fileName,
+          mimeType: resized.mimeType,
+        },
+      }));
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memproses gambar.',
+        'error'
+      );
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleCustomSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCustomMenu) return;
+
+    const lockedTime = getCurrentHhMm();
+    const cleanedValues: Record<string, string> = {};
+
+    for (const f of activeCustomMenu.fields) {
+      if (f.type === 'auto_time') {
+        cleanedValues[f.key] = lockedTime;
+        continue;
+      }
+      if (f.type === 'pdf' || f.type === 'image') {
+        if (f.required && !cmFiles[f.key]) {
+          showToast(`Kolom "${f.label}" wajib diunggah.`, 'error');
+          return;
+        }
+        cleanedValues[f.key] = cmFiles[f.key]?.base64 || '';
+        continue;
+      }
+      const val = String(cmValues[f.key] ?? '').trim();
+      if (f.required && !val) {
+        showToast(`Kolom "${f.label}" wajib diisi.`, 'error');
+        return;
+      }
+      cleanedValues[f.key] = val;
+    }
+
+    setSubmitting(true);
+    try {
+      await addCustomRow(
+        {
+          id: `cm-${activeCustomMenu.id}-${Date.now()}`,
+          tipe: 'custom',
+          menuId: activeCustomMenu.id,
+          tanggal: cmDate,
+          values: cleanedValues,
+          files: Object.keys(cmFiles).length > 0 ? cmFiles : undefined,
+        },
+        activeCustomMenu.name
+      );
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handlePansolSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paCreator.trim() || !paJudul.trim()) {
@@ -379,11 +524,11 @@ export function InputDataModal({
         </div>
 
         <div className="px-5 pt-3.5 pb-1 bg-white">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-2xl sm:rounded-full bg-[#EDF4FE] border border-[#D5E1F2] text-[11px] font-bold">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#EDF4FE] border border-[#D5E1F2] text-[11px] font-bold">
             <button
               type="button"
               onClick={() => setActiveTab('briefing')}
-              className={`py-1.5 px-2.5 rounded-full inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
                 activeTab === 'briefing'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -395,7 +540,7 @@ export function InputDataModal({
             <button
               type="button"
               onClick={() => setActiveTab('overtime')}
-              className={`py-1.5 px-2.5 rounded-full inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
                 activeTab === 'overtime'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -407,7 +552,7 @@ export function InputDataModal({
             <button
               type="button"
               onClick={() => setActiveTab('issue')}
-              className={`py-1.5 px-2.5 rounded-full inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[105px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
                 activeTab === 'issue'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -419,7 +564,7 @@ export function InputDataModal({
             <button
               type="button"
               onClick={() => setActiveTab('pansol')}
-              className={`py-1.5 px-2.5 rounded-full inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
                 activeTab === 'pansol'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -428,6 +573,25 @@ export function InputDataModal({
               <FileText className="w-3 h-3" />
               Pansol
             </button>
+            {customMenus.map((menu) => {
+              const tabKey: DashboardTab = `custom:${menu.id}`;
+              const CmIcon = getCustomMenuIcon(menu.icon);
+              return (
+                <button
+                  key={menu.id}
+                  type="button"
+                  onClick={() => setActiveTab(tabKey)}
+                  className={`flex-1 min-w-[95px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
+                    activeTab === tabKey
+                      ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-[#0F1F3D]'
+                  }`}
+                >
+                  <CmIcon className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{menu.name}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -1092,6 +1256,237 @@ export function InputDataModal({
                   className="px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
                 >
                   {submitting ? 'Mengunggah PDF...' : 'Simpan Pansol'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {activeCustomMenu && (
+            <form onSubmit={handleCustomSubmit} className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">
+                  Tanggal
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={cmDate}
+                  onChange={(e) => setCmDate(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+
+              {activeCustomMenu.fields.map((f) => {
+                const val = cmValues[f.key] ?? '';
+                const uploaded = cmFiles[f.key];
+
+                if (f.type === 'auto_time') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">
+                        {f.label} (terkunci jam submit)
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-3.5 h-3.5 text-[#1D4ED8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          readOnly
+                          value={`${paJamUpload} WIB`}
+                          className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#D5E1F2] bg-[#EEF3FA] text-xs font-bold text-slate-600 cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (f.type === 'textarea') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">
+                        {f.label}
+                        {f.required ? ' *' : ''}
+                      </label>
+                      <textarea
+                        rows={3}
+                        required={f.required}
+                        value={val}
+                        onChange={(e) =>
+                          setCmValues((prev) => ({
+                            ...prev,
+                            [f.key]: e.target.value,
+                          }))
+                        }
+                        placeholder={f.placeholder || `Masukkan ${f.label.toLowerCase()}...`}
+                        className={inputClass}
+                      />
+                    </div>
+                  );
+                }
+
+                if (f.type === 'select') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">
+                        {f.label}
+                        {f.required ? ' *' : ''}
+                      </label>
+                      <select
+                        required={f.required}
+                        value={val}
+                        onChange={(e) =>
+                          setCmValues((prev) => ({
+                            ...prev,
+                            [f.key]: e.target.value,
+                          }))
+                        }
+                        className={inputClass}
+                      >
+                        {(f.options || []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                }
+
+                if (f.type === 'pdf') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">
+                        {f.label}
+                        {f.required ? ' *' : ''} (PDF maks. 10 MB)
+                      </label>
+                      {uploaded ? (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#EDF4FE] border border-[#BFD4F2]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                            <span className="text-xs font-bold text-[#0F1F3D] truncate">
+                              {uploaded.fileName}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCmFiles((prev) => {
+                                const next = { ...prev };
+                                delete next[f.key];
+                                return next;
+                              })
+                            }
+                            className="p-1 rounded-full text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EDF4FE] text-[#1D4ED8] text-xs font-bold cursor-pointer transition">
+                          <FileUp className="w-4 h-4" />
+                          <span>Pilih dokumen PDF (.pdf)</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            onChange={(e) => handleCustomPdfChange(f.key, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (f.type === 'image') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">
+                        {f.label}
+                        {f.required ? ' *' : ''}
+                      </label>
+                      {uploaded ? (
+                        <div className="rounded-xl overflow-hidden border border-[#D5E1F2] bg-[#EDF4FE] p-2.5">
+                          <img
+                            src={uploaded.base64}
+                            alt={f.label}
+                            className="max-h-36 mx-auto rounded-lg object-contain"
+                          />
+                          <div className="mt-2 flex justify-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCmFiles((prev) => {
+                                  const next = { ...prev };
+                                  delete next[f.key];
+                                  return next;
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white text-rose-600 border border-rose-200 text-[11px] font-bold"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Hapus ({uploaded.fileName})
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <label className="flex items-center justify-center gap-2 p-3 rounded-xl border-2 border-dashed border-[#93C5FD] bg-[#EDF4FE]/70 hover:border-[#2563EB] text-[#1D4ED8] text-[11px] font-bold cursor-pointer transition">
+                          <ImagePlus className="w-4 h-4" />
+                          <span>Pilih foto / gambar (JPG / PNG / WebP)</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => void handleCustomImageChange(f.key, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={f.key}>
+                    <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">
+                      {f.label}
+                      {f.required ? ' *' : ''}
+                    </label>
+                    <input
+                      type={
+                        f.type === 'number'
+                          ? 'number'
+                          : f.type === 'time'
+                          ? 'time'
+                          : 'text'
+                      }
+                      step={f.type === 'number' ? 'any' : undefined}
+                      required={f.required}
+                      value={val}
+                      onChange={(e) =>
+                        setCmValues((prev) => ({
+                          ...prev,
+                          [f.key]: e.target.value,
+                        }))
+                      }
+                      placeholder={f.placeholder || `Masukkan ${f.label.toLowerCase()}...`}
+                      className={inputClass}
+                    />
+                  </div>
+                );
+              })}
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 text-xs font-bold text-slate-600"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
+                >
+                  {submitting ? 'Menyimpan...' : `Simpan ${activeCustomMenu.name}`}
                 </button>
               </div>
             </form>

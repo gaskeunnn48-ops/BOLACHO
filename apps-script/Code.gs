@@ -1,5 +1,5 @@
 /**
- * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.2
+ * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.4
  *
  * Fitur keamanan & integrasi:
  * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
@@ -7,7 +7,8 @@
  * 3. LockService untuk mencegah race condition saat tulis/edit/hapus paralel.
  * 4. Dual-write, Edit, & Hapus sinkron di tab spesifik ('Overtime', 'Briefing', 'Gangguan Sistem', 'Pansol') & 'ALL DATA'.
  * 5. Manajemen akun user (Admin, Inputer, Viewer) terenkripsi melalui ScriptProperties.
- * 6. Upload foto Briefing & file PDF Pansol ke Google Drive folder otomatis.
+ * 6. Upload foto Briefing, PDF Pansol, & file menu dinamis ke Google Drive otomatis.
+ * 7. Kelola Menu Dinamis (Custom Modules) tanpa perlu ubah kode frontend atau Apps Script.
  *
  * Cara setup awal:
  * 1. Tempel kode ini di Extensions -> Apps Script pada Google Spreadsheet Anda.
@@ -445,7 +446,7 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.3',
+        version: '2.4',
         spreadsheet: ss.getName(),
         tabs: {
           overtime: otSheet ? Math.max(0, otSheet.getLastRow() - 1) : 0,
@@ -661,6 +662,32 @@ function doPost(e) {
       return jsonResponse(pushGithubCommitAction(payload, ghPushAuth.session.username));
     }
 
+    if (action === 'saveCustomMenu') {
+      var cmSaveAuth = verifySession(payload.token, ['admin']);
+      if (!cmSaveAuth.ok) return jsonResponse(cmSaveAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      var ssCmSave = SpreadsheetApp.getActiveSpreadsheet();
+      return jsonResponse(saveCustomMenuAction(ssCmSave, payload));
+    }
+
+    if (action === 'deleteCustomMenu') {
+      var cmDelAuth = verifySession(payload.token, ['admin']);
+      if (!cmDelAuth.ok) return jsonResponse(cmDelAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      var ssCmDel = SpreadsheetApp.getActiveSpreadsheet();
+      return jsonResponse(deleteCustomMenuAction(ssCmDel, payload));
+    }
+
     return jsonResponse({ ok: false, error: 'Action POST tidak dikenal: ' + action });
   } catch (err) {
     return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
@@ -863,6 +890,45 @@ function appendRowsToSheets(ss, rows, actorUsername) {
         actorUsername || ''
       ]);
       count++;
+    } else if (tipe === 'custom') {
+      var customMenusList = loadCustomMenus();
+      var targetMenu = findCustomMenuById(customMenusList, r.menuId);
+      if (targetMenu) {
+        targetMenu = ensureCustomMenuSheet(ss, targetMenu);
+        saveCustomMenusList(updateMenuInList(customMenusList, targetMenu));
+        var cSheet = ss.getSheetByName(targetMenu.sheetName);
+        if (cSheet) {
+          var maxCol = getCustomMenuMaxCol(targetMenu);
+          var rowArr = [];
+          for (var ci = 0; ci < maxCol; ci++) {
+            rowArr.push('');
+          }
+          rowArr[0] = recId;
+          rowArr[1] = 'custom:' + targetMenu.id;
+          rowArr[2] = r.tanggal || '';
+          rowArr[3] = nowIso;
+          rowArr[4] = actorUsername || '';
+
+          var valsObj = r.values || {};
+          var filesObj = r.files || {};
+          for (var fi = 0; fi < targetMenu.fields.length; fi++) {
+            var fld = targetMenu.fields[fi];
+            var cIdx = Number(fld.colIndex) || (6 + fi);
+            while (rowArr.length < cIdx) {
+              rowArr.push('');
+            }
+            if (fld.type === 'auto_time') {
+              rowArr[cIdx - 1] = serverJamUpload;
+            } else if ((fld.type === 'pdf' || fld.type === 'image') && filesObj[fld.key] && filesObj[fld.key].base64) {
+              rowArr[cIdx - 1] = saveCustomFieldFile(filesObj[fld.key], targetMenu.id, recId, fld.key, fld.type);
+            } else {
+              rowArr[cIdx - 1] = valsObj[fld.key] !== undefined && valsObj[fld.key] !== null ? String(valsObj[fld.key]) : '';
+            }
+          }
+          cSheet.appendRow(rowArr);
+          count++;
+        }
+      }
     }
   }
 
@@ -1264,6 +1330,54 @@ function updateRecordInSheets(ss, payload, actorUsername) {
     return { updated: updated };
   }
 
+  if (tipe === 'custom') {
+    var cmMenus = loadCustomMenus();
+    var cmMenu = findCustomMenuById(cmMenus, payload.menuId || orig.menuId);
+    if (!cmMenu) return { updated: 0 };
+    var cmSheet = ss.getSheetByName(cmMenu.sheetName);
+    if (!cmSheet || cmSheet.getLastRow() <= 1) return { updated: 0 };
+
+    var cmVals = cmSheet.getDataRange().getValues();
+    var cmMaxCol = Math.max(getCustomMenuMaxCol(cmMenu), cmVals[0] ? cmVals[0].length : 5);
+    var cmRecVals = rec.values || {};
+    var cmRecFiles = rec.files || {};
+
+    for (var cr = 1; cr < cmVals.length; cr++) {
+      var cRow = cmVals[cr];
+      var cId = String(cRow[0] || '').trim();
+      if (targetId && cId && cId === targetId) {
+        var nextRow = [];
+        for (var cCol = 0; cCol < cmMaxCol; cCol++) {
+          nextRow.push(cRow[cCol] !== undefined ? cRow[cCol] : '');
+        }
+        nextRow[0] = cId;
+        nextRow[1] = 'custom:' + cmMenu.id;
+        nextRow[2] = rec.tanggal || formatCellDate(cRow[2]);
+        nextRow[3] = cRow[3] || nowIso;
+        nextRow[4] = actorUsername || cRow[4] || '';
+
+        for (var cf = 0; cf < cmMenu.fields.length; cf++) {
+          var cfDef = cmMenu.fields[cf];
+          var cfIdx = Number(cfDef.colIndex) || (6 + cf);
+          while (nextRow.length < cfIdx) {
+            nextRow.push('');
+          }
+          if (cfDef.type === 'auto_time') {
+            nextRow[cfIdx - 1] = formatCellTime(cRow[cfIdx - 1], ss);
+          } else if ((cfDef.type === 'pdf' || cfDef.type === 'image') && cmRecFiles[cfDef.key] && cmRecFiles[cfDef.key].base64) {
+            nextRow[cfIdx - 1] = saveCustomFieldFile(cmRecFiles[cfDef.key], cmMenu.id, cId, cfDef.key, cfDef.type);
+          } else if (cmRecVals[cfDef.key] !== undefined) {
+            nextRow[cfIdx - 1] = String(cmRecVals[cfDef.key]);
+          }
+        }
+        cmSheet.getRange(cr + 1, 1, 1, nextRow.length).setValues([nextRow]);
+        updated++;
+        break;
+      }
+    }
+    return { updated: updated };
+  }
+
   return { updated: 0 };
 }
 
@@ -1442,6 +1556,9 @@ function deleteRecordInSheets(ss, payload) {
   if (tipe === 'pansol') {
     return deleteMatchingPansolRows(ss, target);
   }
+  if (tipe === 'custom') {
+    return deleteMatchingCustomRows(ss, payload.menuId || target.menuId, target);
+  }
   return 0;
 }
 
@@ -1564,11 +1681,48 @@ function readAllDashboardData(ss) {
     }
   }
 
+  var customMenus = loadCustomMenus();
+  var customRecords = {};
+  for (var cm = 0; cm < customMenus.length; cm++) {
+    var menuDef = customMenus[cm];
+    var listForMenu = [];
+    var cSheet = ss.getSheetByName(menuDef.sheetName);
+    if (cSheet && cSheet.getLastRow() > 1) {
+      var cRows = cSheet.getDataRange().getValues();
+      for (var cr = 1; cr < cRows.length; cr++) {
+        var row = cRows[cr];
+        if (!row[0] && !row[2]) continue;
+        var valMap = {};
+        for (var fi = 0; fi < (menuDef.fields || []).length; fi++) {
+          var fld = menuDef.fields[fi];
+          var cIdx = Number(fld.colIndex) || (6 + fi);
+          var rawCell = cIdx - 1 < row.length ? row[cIdx - 1] : '';
+          if (fld.type === 'time' || fld.type === 'auto_time') {
+            valMap[fld.key] = rawCell ? formatCellTime(rawCell, ss) : '';
+          } else {
+            valMap[fld.key] = rawCell !== undefined && rawCell !== null ? String(rawCell) : '';
+          }
+        }
+        listForMenu.push({
+          id: String(row[0] || ('cm-' + menuDef.id + '-' + cr)),
+          menuId: menuDef.id,
+          tanggal: formatCellDate(row[2]),
+          values: valMap,
+          createdAt: row[3] ? String(row[3]) : '',
+          createdBy: row[4] ? String(row[4]) : ''
+        });
+      }
+    }
+    customRecords[menuDef.id] = listForMenu;
+  }
+
   return {
     overtime: overtime,
     briefing: briefing,
     issues: issues,
-    pansol: pansol
+    pansol: pansol,
+    customMenus: customMenus,
+    customRecords: customRecords
   };
 }
 
@@ -1973,5 +2127,333 @@ function pushGithubCommitAction(payload, actorUsername) {
     commitSha: String(commitObj.sha || '').slice(0, 7),
     commitUrl: String(commitObj.html_url || ''),
     fileUrl: String(contentObj.html_url || '')
+  };
+}
+
+// ============================================================
+// KELOLA MENU DINAMIS (CUSTOM MODULES)
+// ============================================================
+
+var RESERVED_TAB_NAMES = ['overtime', 'briefing', 'gangguan sistem', 'pansol', 'all data'];
+
+function loadCustomMenus() {
+  var raw = PropertiesService.getScriptProperties().getProperty('CUSTOM_MENUS_JSON');
+  if (!raw) return [];
+  try {
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveCustomMenusList(list) {
+  PropertiesService.getScriptProperties().setProperty('CUSTOM_MENUS_JSON', JSON.stringify(list || []));
+}
+
+function findCustomMenuById(menus, menuId) {
+  var target = String(menuId || '').trim();
+  if (!target || !Array.isArray(menus)) return null;
+  for (var i = 0; i < menus.length; i++) {
+    if (String(menus[i].id || '') === target) return menus[i];
+  }
+  return null;
+}
+
+function updateMenuInList(menus, updatedMenu) {
+  var next = [];
+  var replaced = false;
+  for (var i = 0; i < menus.length; i++) {
+    if (menus[i].id === updatedMenu.id) {
+      next.push(updatedMenu);
+      replaced = true;
+    } else {
+      next.push(menus[i]);
+    }
+  }
+  if (!replaced) next.push(updatedMenu);
+  return next;
+}
+
+function sanitizeSheetTabName(rawName) {
+  var cleaned = String(rawName || '')
+    .replace(/[:\\/?*\[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 50);
+  if (!cleaned) cleaned = 'Menu Custom';
+  if (RESERVED_TAB_NAMES.indexOf(cleaned.toLowerCase()) !== -1) {
+    cleaned = cleaned.slice(0, 41) + ' (Custom)';
+  }
+  return cleaned;
+}
+
+function getCustomMenuMaxCol(menu) {
+  var maxCol = 5;
+  var fields = (menu && menu.fields) || [];
+  for (var i = 0; i < fields.length; i++) {
+    var cIdx = Number(fields[i].colIndex) || (6 + i);
+    if (cIdx > maxCol) maxCol = cIdx;
+  }
+  return maxCol;
+}
+
+function ensureCustomMenuSheet(ss, menu) {
+  var sheet = ss.getSheetByName(menu.sheetName);
+  var isNewSheet = false;
+  if (!sheet) {
+    sheet = ss.insertSheet(menu.sheetName);
+    isNewSheet = true;
+  }
+
+  var baseHeaders = ['ID', 'Tipe', 'Tanggal', 'Waktu Input', 'Input Oleh'];
+  if (isNewSheet || sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, baseHeaders.length).setValues([baseHeaders]);
+    sheet.getRange(1, 1, 1, baseHeaders.length)
+      .setFontWeight('bold')
+      .setBackground('#0F1F3D')
+      .setFontColor('#FFFFFF');
+  } else {
+    for (var b = 0; b < baseHeaders.length; b++) {
+      var curHeader = String(sheet.getRange(1, b + 1).getValue() || '').trim();
+      if (!curHeader) {
+        sheet.getRange(1, b + 1).setValue(baseHeaders[b]);
+      }
+    }
+  }
+
+  var maxAssignedCol = Math.max(5, sheet.getLastColumn());
+  var fields = menu.fields || [];
+  for (var k = 0; k < fields.length; k++) {
+    var existingCol = Number(fields[k].colIndex) || 0;
+    if (existingCol > maxAssignedCol) {
+      maxAssignedCol = existingCol;
+    }
+  }
+
+  var updatedFields = [];
+  for (var i = 0; i < fields.length; i++) {
+    var f = fields[i];
+    var colIdx = Number(f.colIndex) || 0;
+    if (colIdx < 6) {
+      maxAssignedCol++;
+      colIdx = maxAssignedCol;
+    }
+    var headerCell = sheet.getRange(1, colIdx);
+    headerCell.setValue(String(f.label || f.key || ('Kolom ' + colIdx)));
+    headerCell
+      .setFontWeight('bold')
+      .setBackground('#0F1F3D')
+      .setFontColor('#FFFFFF');
+
+    updatedFields.push({
+      key: String(f.key),
+      label: String(f.label),
+      type: String(f.type || 'text'),
+      required: Boolean(f.required),
+      options: Array.isArray(f.options) ? f.options : undefined,
+      placeholder: f.placeholder ? String(f.placeholder) : undefined,
+      colIndex: colIdx
+    });
+  }
+
+  return {
+    id: menu.id,
+    name: menu.name,
+    sheetName: menu.sheetName,
+    description: menu.description || '',
+    unitLabel: menu.unitLabel || 'data',
+    icon: menu.icon || 'folder',
+    color: menu.color || 'royal',
+    fields: updatedFields,
+    createdAt: menu.createdAt,
+    updatedAt: menu.updatedAt
+  };
+}
+
+function getOrCreateCustomFilesFolder() {
+  var props = PropertiesService.getScriptProperties();
+  var folderId = props.getProperty('CUSTOM_FILES_FOLDER_ID');
+  if (folderId) {
+    try {
+      return DriveApp.getFolderById(folderId);
+    } catch (e) {
+      // Folder lama tidak ditemukan
+    }
+  }
+  var existing = DriveApp.getFoldersByName('BOLA - Custom Files');
+  var folder = existing.hasNext()
+    ? existing.next()
+    : DriveApp.createFolder('BOLA - Custom Files');
+  props.setProperty('CUSTOM_FILES_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+function saveCustomFieldFile(fileObj, menuId, recordId, fieldKey, fieldType) {
+  if (!fileObj || !fileObj.base64) return '';
+  var base64Data = String(fileObj.base64);
+  if (base64Data.indexOf('base64,') !== -1) {
+    base64Data = base64Data.split('base64,')[1];
+  }
+  var defaultMime = fieldType === 'pdf' ? 'application/pdf' : 'image/jpeg';
+  var defaultExt = fieldType === 'pdf' ? '.pdf' : '.jpg';
+  var mimeType = String(fileObj.mimeType || defaultMime);
+  var fileName = String(fileObj.fileName || (menuId + '_' + fieldKey + '_' + recordId + defaultExt));
+
+  var folder = getOrCreateCustomFilesFolder();
+  var bytes = Utilities.base64Decode(base64Data);
+  var blob = Utilities.newBlob(bytes, mimeType, recordId + '_' + fieldKey + '_' + fileName);
+  var file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  if (fieldType === 'image') {
+    return 'https://drive.google.com/uc?export=view&id=' + file.getId();
+  }
+  return 'https://drive.google.com/file/d/' + file.getId() + '/view';
+}
+
+function deleteMatchingCustomRows(ss, menuId, target) {
+  var menus = loadCustomMenus();
+  var menu = findCustomMenuById(menus, menuId);
+  if (!menu) return 0;
+  var sheet = ss.getSheetByName(menu.sheetName);
+  if (!sheet || sheet.getLastRow() <= 1) return 0;
+
+  var targetId = String((target && target.id) || '').trim();
+  if (!targetId) return 0;
+
+  var vals = sheet.getDataRange().getValues();
+  var deleted = 0;
+  for (var r = vals.length - 1; r >= 1; r--) {
+    var rowId = String(vals[r][0] || '').trim();
+    if (rowId === targetId) {
+      sheet.deleteRow(r + 1);
+      deleted++;
+    }
+  }
+  return deleted;
+}
+
+function saveCustomMenuAction(ss, payload) {
+  var rawMenu = (payload && payload.menu) || {};
+  var menuId = String(rawMenu.id || '').trim();
+  var name = String(rawMenu.name || '').trim();
+  var sheetName = sanitizeSheetTabName(rawMenu.sheetName || name);
+  var fields = Array.isArray(rawMenu.fields) ? rawMenu.fields : [];
+
+  if (!menuId || !name) {
+    return { ok: false, error: 'ID dan Nama Menu wajib diisi.' };
+  }
+  if (RESERVED_TAB_NAMES.indexOf(sheetName.toLowerCase()) !== -1) {
+    return { ok: false, error: 'Nama tab Google Sheet tidak boleh sama dengan tab bawaan sistem.' };
+  }
+  if (fields.length === 0) {
+    return { ok: false, error: 'Minimal 1 kolom input wajib ditambahkan.' };
+  }
+
+  var menus = loadCustomMenus();
+  var existing = findCustomMenuById(menus, menuId);
+
+  for (var i = 0; i < menus.length; i++) {
+    if (menus[i].id !== menuId) {
+      if (String(menus[i].name || '').trim().toLowerCase() === name.toLowerCase()) {
+        return { ok: false, error: 'Nama menu "' + name + '" sudah digunakan.' };
+      }
+      if (String(menus[i].sheetName || '').trim().toLowerCase() === sheetName.toLowerCase()) {
+        return { ok: false, error: 'Nama tab Sheet "' + sheetName + '" sudah digunakan.' };
+      }
+    }
+  }
+
+  // Jika nama tab Google Sheet diubah saat edit, rename tab lamanya bila ada
+  if (existing && existing.sheetName && existing.sheetName !== sheetName) {
+    var oldSheet = ss.getSheetByName(existing.sheetName);
+    var targetSheet = ss.getSheetByName(sheetName);
+    if (oldSheet && !targetSheet) {
+      oldSheet.setName(sheetName);
+    }
+  }
+
+  // Pertahankan colIndex kolom lama yang masih ada berdasarkan key
+  var oldColMap = {};
+  if (existing && Array.isArray(existing.fields)) {
+    for (var ef = 0; ef < existing.fields.length; ef++) {
+      oldColMap[existing.fields[ef].key] = existing.fields[ef].colIndex;
+    }
+  }
+
+  var preparedFields = [];
+  for (var f = 0; f < fields.length; f++) {
+    var fld = fields[f];
+    preparedFields.push({
+      key: String(fld.key || '').trim(),
+      label: String(fld.label || '').trim(),
+      type: String(fld.type || 'text'),
+      required: Boolean(fld.required),
+      options: Array.isArray(fld.options) ? fld.options : undefined,
+      placeholder: fld.placeholder ? String(fld.placeholder) : undefined,
+      colIndex: Number(fld.colIndex) || oldColMap[fld.key] || 0
+    });
+  }
+
+  var nowIso = new Date().toISOString();
+  var menuDraft = {
+    id: menuId,
+    name: name,
+    sheetName: sheetName,
+    description: String(rawMenu.description || '').trim(),
+    unitLabel: String(rawMenu.unitLabel || 'data').trim() || 'data',
+    icon: String(rawMenu.icon || 'folder'),
+    color: String(rawMenu.color || 'royal'),
+    fields: preparedFields,
+    createdAt: (existing && existing.createdAt) || nowIso,
+    updatedAt: nowIso
+  };
+
+  var finalizedMenu = ensureCustomMenuSheet(ss, menuDraft);
+  var nextMenus = updateMenuInList(menus, finalizedMenu);
+  saveCustomMenusList(nextMenus);
+
+  return {
+    ok: true,
+    menu: finalizedMenu,
+    menus: nextMenus
+  };
+}
+
+function deleteCustomMenuAction(ss, payload) {
+  var menuId = String((payload && payload.menuId) || '').trim();
+  var deleteSheet = Boolean(payload && payload.deleteSheet);
+  if (!menuId) {
+    return { ok: false, error: 'ID menu target wajib diisi.' };
+  }
+
+  var menus = loadCustomMenus();
+  var target = findCustomMenuById(menus, menuId);
+  if (!target) {
+    return { ok: false, error: 'Menu tidak ditemukan.' };
+  }
+
+  var nextMenus = [];
+  for (var i = 0; i < menus.length; i++) {
+    if (menus[i].id !== menuId) {
+      nextMenus.push(menus[i]);
+    }
+  }
+  saveCustomMenusList(nextMenus);
+
+  if (
+    deleteSheet &&
+    target.sheetName &&
+    RESERVED_TAB_NAMES.indexOf(String(target.sheetName).toLowerCase()) === -1
+  ) {
+    var sheet = ss.getSheetByName(target.sheetName);
+    if (sheet && ss.getSheets().length > 1) {
+      ss.deleteSheet(sheet);
+    }
+  }
+
+  return {
+    ok: true,
+    menus: nextMenus
   };
 }

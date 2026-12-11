@@ -34,6 +34,10 @@ export function DeleteConfirmModal({
     briefing: 'Konfirmasi Hapus Briefing',
     issue: 'Konfirmasi Hapus Log Gangguan',
     pansol: 'Konfirmasi Hapus Dokumen Pansol',
+    custom:
+      target.tipe === 'custom'
+        ? `Konfirmasi Hapus ${target.menu.name}`
+        : 'Konfirmasi Hapus Data',
   };
 
   return (
@@ -114,6 +118,25 @@ export function DeleteConfirmModal({
                 <strong>{target.record.creator}</strong>
               </div>
               <div className="text-slate-500">PDF: {target.record.pdfFileName}</div>
+            </div>
+          )}
+
+          {target.tipe === 'custom' && (
+            <div className="p-3 rounded-xl bg-[#EDF4FE] border border-[#BFD4F2] space-y-1">
+              <div className="font-extrabold text-xs sm:text-sm text-[#0F1F3D]">
+                {target.menu.name} — {target.record.fullDate}
+              </div>
+              <div className="text-slate-700 space-y-0.5">
+                {target.menu.fields
+                  .filter((f) => f.type !== 'pdf' && f.type !== 'image')
+                  .slice(0, 3)
+                  .map((f) => (
+                    <div key={f.key} className="truncate">
+                      <span className="font-semibold">{f.label}:</span>{' '}
+                      {target.record.values[f.key] || '-'}
+                    </div>
+                  ))}
+              </div>
             </div>
           )}
         </div>

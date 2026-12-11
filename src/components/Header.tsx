@@ -4,6 +4,7 @@ import {
   Database,
   ExternalLink,
   GitBranch,
+  LayoutGrid,
   LogOut,
   Plus,
   Printer,
@@ -24,6 +25,7 @@ interface HeaderProps {
   onOpenInputModal: () => void;
   onOpenConfigModal: () => void;
   onOpenUsersModal: () => void;
+  onOpenMenuManagerModal: () => void;
   onOpenGithubModal: () => void;
 }
 
@@ -31,6 +33,7 @@ export function Header({
   onOpenInputModal,
   onOpenConfigModal,
   onOpenUsersModal,
+  onOpenMenuManagerModal,
   onOpenGithubModal,
 }: HeaderProps) {
   const { session, canInput, isAdmin, logout } = useAuth();
@@ -232,6 +235,17 @@ export function Header({
                     >
                       <Users className="w-3.5 h-3.5 text-[#2563EB]" />
                       Kelola User
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenMenuManagerModal();
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB]" />
+                      Kelola Menu
                     </button>
                     <button
                       type="button"

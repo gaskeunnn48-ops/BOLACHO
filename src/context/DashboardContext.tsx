@@ -9,11 +9,14 @@ import React, {
 import type {
   AppConfig,
   AppendBriefingPayload,
+  AppendCustomPayload,
   AppendIssuePayload,
   AppendOvertimePayload,
   AppendPansolPayload,
   AppendRowPayload,
   BriefingRecord,
+  CustomMenuDef,
+  CustomRecord,
   DashboardDataset,
   DeleteTarget,
   IssueRecord,
@@ -25,8 +28,10 @@ import type {
 } from '../types/dashboard';
 import {
   appendRowsApi,
+  deleteCustomMenuApi,
   deleteRecordApi,
   fetchLiveDashboardData,
+  saveCustomMenuApi,
   updateRecordApi,
 } from '../services/api';
 import {
@@ -53,6 +58,7 @@ import { useToast } from './ToastContext';
 
 interface DashboardContextValue {
   dataset: DashboardDataset;
+  customMenus: CustomMenuDef[];
   config: AppConfig;
   availablePeriods: string[];
   selectedPeriod: string;
@@ -70,6 +76,9 @@ interface DashboardContextValue {
   addBriefingRow: (row: AppendBriefingPayload) => Promise<void>;
   addIssueRow: (row: AppendIssuePayload) => Promise<void>;
   addPansolRow: (row: AppendPansolPayload) => Promise<void>;
+  addCustomRow: (row: AppendCustomPayload, menuName?: string) => Promise<void>;
+  saveCustomMenu: (menu: CustomMenuDef) => Promise<CustomMenuDef[]>;
+  deleteCustomMenu: (menuId: string, deleteSheet?: boolean) => Promise<CustomMenuDef[]>;
   updateRecord: (payload: UpdateRecordPayload) => Promise<void>;
   deleteRecord: (target: DeleteTarget) => Promise<void>;
   retryPendingQueue: () => Promise<void>;
@@ -145,6 +154,29 @@ function toPansolRecord(row: AppendPansolPayload): PansolRecord {
   };
 }
 
+function toCustomRecord(row: AppendCustomPayload): CustomRecord {
+  const dt = parseFlexibleDate(row.tanggal) ?? new Date();
+  const mergedValues: Record<string, string> = { ...(row.values || {}) };
+  if (row.files) {
+    Object.keys(row.files).forEach((fieldKey) => {
+      const uploaded = row.files?.[fieldKey];
+      if (uploaded?.base64) {
+        mergedValues[fieldKey] = uploaded.base64;
+      }
+    });
+  }
+  return {
+    id: row.id,
+    menuId: row.menuId,
+    isoDate: formatIsoDate(dt),
+    dateObj: dt,
+    dateKey: formatDateKey(dt),
+    fullDate: formatFullDate(dt),
+    periodKey: formatPeriodKey(dt),
+    values: mergedValues,
+  };
+}
+
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const { session, canInput, canEdit, canDelete } = useAuth();
   const { showToast } = useToast();
@@ -155,7 +187,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     if (initialCfg.dataMode === 'demo') {
       return loadDemoDataset();
     }
-    return { overtime: [], briefing: [], issues: [], pansol: [] };
+    return { overtime: [], briefing: [], issues: [], pansol: [], customMenus: [], customRecords: {} };
   });
   const [selectedPeriod, setSelectedPeriodState] = useState<string>(() => {
     const initialCfg = loadConfig();
@@ -276,11 +308,16 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       setDataset((prev) => {
+        const nextCustomRecords: Record<string, CustomRecord[]> = {
+          ...(prev.customRecords || {}),
+        };
         const next: DashboardDataset = {
           overtime: [...prev.overtime],
           briefing: [...prev.briefing],
           issues: [...prev.issues],
           pansol: [...(prev.pansol || [])],
+          customMenus: [...(prev.customMenus || [])],
+          customRecords: nextCustomRecords,
         };
         rows.forEach((r) => {
           if (r.tipe === 'overtime') {
@@ -291,6 +328,10 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             next.issues.unshift(toIssueRecord(r));
           } else if (r.tipe === 'pansol') {
             next.pansol.unshift(toPansolRecord(r));
+          } else if (r.tipe === 'custom') {
+            const list = [...(nextCustomRecords[r.menuId] || [])];
+            list.unshift(toCustomRecord(r));
+            nextCustomRecords[r.menuId] = list;
           }
         });
         if (config.dataMode === 'demo') {
@@ -361,6 +402,152 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [submitRows]
   );
 
+  const addCustomRow = useCallback(
+    async (row: AppendCustomPayload, menuName?: string) => {
+      await submitRows([row], menuName ? `Data ${menuName}` : 'Data Menu Custom');
+    },
+    [submitRows]
+  );
+
+  const customMenus = useMemo(
+    () => dataset.customMenus || [],
+    [dataset.customMenus]
+  );
+
+  const saveCustomMenu = useCallback(
+    async (menu: CustomMenuDef): Promise<CustomMenuDef[]> => {
+      if (!canEdit) {
+        throw new Error('Hanya Administrator yang dapat mengelola menu.');
+      }
+
+      if (config.dataMode === 'demo') {
+        const currentMenus = dataset.customMenus || [];
+        const existing = currentMenus.find((m) => m.id === menu.id);
+        let maxCol = 5;
+        existing?.fields.forEach((f) => {
+          if ((f.colIndex || 0) > maxCol) maxCol = f.colIndex || 5;
+        });
+        menu.fields.forEach((f) => {
+          if ((f.colIndex || 0) > maxCol) maxCol = f.colIndex || 5;
+        });
+        const assignedFields = menu.fields.map((f) => {
+          if (f.colIndex && f.colIndex >= 6) return f;
+          maxCol += 1;
+          return { ...f, colIndex: maxCol };
+        });
+        const nowIso = new Date().toISOString();
+        const finalized: CustomMenuDef = {
+          ...menu,
+          fields: assignedFields,
+          createdAt: existing?.createdAt || nowIso,
+          updatedAt: nowIso,
+        };
+        const nextMenus = existing
+          ? currentMenus.map((m) => (m.id === finalized.id ? finalized : m))
+          : [...currentMenus, finalized];
+
+        setDataset((prev) => {
+          const nextRecords = { ...(prev.customRecords || {}) };
+          if (!nextRecords[finalized.id]) {
+            nextRecords[finalized.id] = [];
+          }
+          const next: DashboardDataset = {
+            ...prev,
+            customMenus: nextMenus,
+            customRecords: nextRecords,
+          };
+          saveDemoDataset(next);
+          return next;
+        });
+        showToast(`Menu "${finalized.name}" disimpan (Demo Lokal).`, 'success');
+        return nextMenus;
+      }
+
+      if (!session?.token || !config.webhookUrl) {
+        throw new Error('Harus login mode Apps Script untuk menyimpan menu baru.');
+      }
+
+      const res = await saveCustomMenuApi(config, session.token, menu);
+      if (!res.ok || !res.menus) {
+        throw new Error(res.error || 'Gagal menyimpan menu ke Apps Script.');
+      }
+
+      const nextMenus = res.menus;
+      setDataset((prev) => ({
+        ...prev,
+        customMenus: nextMenus,
+        customRecords: {
+          ...(prev.customRecords || {}),
+          [menu.id]: (prev.customRecords || {})[menu.id] || [],
+        },
+      }));
+      showToast(
+        `Menu "${menu.name}" berhasil disimpan & tab Sheet "${menu.sheetName}" siap digunakan.`,
+        'success'
+      );
+      window.setTimeout(() => {
+        void syncData(false);
+      }, 1200);
+      return nextMenus;
+    },
+    [canEdit, config, dataset.customMenus, session, showToast, syncData]
+  );
+
+  const deleteCustomMenu = useCallback(
+    async (menuId: string, deleteSheet = false): Promise<CustomMenuDef[]> => {
+      if (!canDelete) {
+        throw new Error('Hanya Administrator yang dapat menghapus menu.');
+      }
+
+      if (config.dataMode === 'demo') {
+        const nextMenus = (dataset.customMenus || []).filter((m) => m.id !== menuId);
+        setDataset((prev) => {
+          const nextRecords = { ...(prev.customRecords || {}) };
+          if (deleteSheet) {
+            delete nextRecords[menuId];
+          }
+          const next: DashboardDataset = {
+            ...prev,
+            customMenus: nextMenus,
+            customRecords: nextRecords,
+          };
+          saveDemoDataset(next);
+          return next;
+        });
+        showToast('Menu custom berhasil dihapus (Demo Lokal).', 'success');
+        return nextMenus;
+      }
+
+      if (!session?.token || !config.webhookUrl) {
+        throw new Error('Harus login mode Apps Script untuk menghapus menu.');
+      }
+
+      const res = await deleteCustomMenuApi(config, session.token, menuId, deleteSheet);
+      if (!res.ok || !res.menus) {
+        throw new Error(res.error || 'Gagal menghapus menu dari Apps Script.');
+      }
+
+      const nextMenus = res.menus;
+      setDataset((prev) => {
+        const nextRecords = { ...(prev.customRecords || {}) };
+        delete nextRecords[menuId];
+        return {
+          ...prev,
+          customMenus: nextMenus,
+          customRecords: nextRecords,
+        };
+      });
+      showToast(
+        deleteSheet
+          ? 'Menu dan tab Google Sheet berhasil dihapus.'
+          : 'Menu dihapus dari dashboard (tab Google Sheet tetap disimpan).',
+        'success'
+      );
+      return nextMenus;
+    },
+    [canDelete, config, dataset.customMenus, session, showToast]
+  );
+
   const updateRecord = useCallback(
     async (payload: UpdateRecordPayload) => {
       if (!canEdit) {
@@ -368,11 +555,16 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       setDataset((prev) => {
+        const nextCustomRecords: Record<string, CustomRecord[]> = {
+          ...(prev.customRecords || {}),
+        };
         const next: DashboardDataset = {
           overtime: [...prev.overtime],
           briefing: [...prev.briefing],
           issues: [...prev.issues],
           pansol: [...(prev.pansol || [])],
+          customMenus: [...(prev.customMenus || [])],
+          customRecords: nextCustomRecords,
         };
 
         if (payload.tipe === 'overtime') {
@@ -433,7 +625,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           next.issues = next.issues.map((r) =>
             r.id === payload.original.id ? updatedItem : r
           );
-        } else {
+        } else if (payload.tipe === 'pansol') {
           const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
           const updatedItem: PansolRecord = {
             ...payload.original,
@@ -451,6 +643,33 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           next.pansol = next.pansol.map((r) =>
             r.id === payload.original.id ? updatedItem : r
           );
+        } else {
+          const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
+          const mergedValues: Record<string, string> = {
+            ...payload.original.values,
+            ...payload.updated.values,
+          };
+          if (payload.updated.files) {
+            Object.keys(payload.updated.files).forEach((fieldKey) => {
+              const f = payload.updated.files?.[fieldKey];
+              if (f?.base64) {
+                mergedValues[fieldKey] = f.base64;
+              }
+            });
+          }
+          const updatedItem: CustomRecord = {
+            ...payload.original,
+            isoDate: formatIsoDate(dt),
+            dateObj: dt,
+            dateKey: formatDateKey(dt),
+            fullDate: formatFullDate(dt),
+            periodKey: formatPeriodKey(dt),
+            values: mergedValues,
+          };
+          const prevList = nextCustomRecords[payload.menuId] || [];
+          nextCustomRecords[payload.menuId] = prevList.map((r) =>
+            r.id === payload.original.id ? updatedItem : r
+          );
         }
 
         if (config.dataMode === 'demo') {
@@ -466,7 +685,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           ? 'Data Briefing'
           : payload.tipe === 'issue'
           ? 'Log Gangguan'
-          : 'Dokumen Pansol';
+          : payload.tipe === 'pansol'
+          ? 'Dokumen Pansol'
+          : 'Data Menu Custom';
 
       if (config.dataMode === 'demo') {
         showToast(`${moduleLabel} berhasil diperbarui (Demo Lokal).`, 'success');
@@ -506,6 +727,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       setDataset((prev) => {
+        const nextCustomRecords: Record<string, CustomRecord[]> = {
+          ...(prev.customRecords || {}),
+        };
+        if (target.tipe === 'custom') {
+          nextCustomRecords[target.menu.id] = (
+            nextCustomRecords[target.menu.id] || []
+          ).filter((r) => r.id !== target.record.id);
+        }
         const next: DashboardDataset = {
           overtime:
             target.tipe === 'overtime'
@@ -523,6 +752,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             target.tipe === 'pansol'
               ? (prev.pansol || []).filter((r) => r.id !== target.record.id)
               : prev.pansol || [],
+          customMenus: prev.customMenus || [],
+          customRecords: nextCustomRecords,
         };
         if (config.dataMode === 'demo') {
           saveDemoDataset(next);
@@ -537,7 +768,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           ? `Briefing ${target.record.dateKey}`
           : target.tipe === 'issue'
           ? `Log ${target.record.aplikasi}`
-          : `Pansol ${target.record.judul}`;
+          : target.tipe === 'pansol'
+          ? `Pansol ${target.record.judul}`
+          : `${target.menu.name} (${target.record.dateKey})`;
 
       if (config.dataMode === 'demo') {
         showToast(`${label} dihapus.`, 'success');
@@ -632,6 +865,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     <DashboardContext.Provider
       value={{
         dataset,
+        customMenus,
         config,
         availablePeriods,
         selectedPeriod,
@@ -649,6 +883,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         addBriefingRow,
         addIssueRow,
         addPansolRow,
+        addCustomRow,
+        saveCustomMenu,
+        deleteCustomMenu,
         updateRecord,
         deleteRecord,
         retryPendingQueue,

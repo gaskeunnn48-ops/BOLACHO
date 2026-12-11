@@ -12,10 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CustomFileUpload,
   EditTarget,
   ShiftCode,
   UpdateRecordPayload,
 } from '../../types/dashboard';
+import { getCustomMenuIcon } from '../../utils/customMenus';
 import { useDashboard } from '../../context/DashboardContext';
 import { useToast } from '../../context/ToastContext';
 import { resizeImageFileToDataUrl } from '../../utils/imageResize';
@@ -83,6 +85,11 @@ export function EditRecordModal({
     mimeType: string;
   } | null>(null);
 
+  // Custom menu state
+  const [cmDate, setCmDate] = useState('');
+  const [cmValues, setCmValues] = useState<Record<string, string>>({});
+  const [cmNewFiles, setCmNewFiles] = useState<Record<string, CustomFileUpload>>({});
+
   useEffect(() => {
     if (!target) return;
     if (target.tipe === 'overtime') {
@@ -109,13 +116,18 @@ export function EditRecordModal({
       setIsAplikasi(r.aplikasi);
       setIsDowntime(String(r.downtime));
       setIsRootCause(r.rootCause);
-    } else {
+    } else if (target.tipe === 'pansol') {
       const r = target.record;
       setPaDate(r.isoDate);
       setPaJamUpload(r.jamUpload);
       setPaCreator(r.creator);
       setPaJudul(r.judul);
       setPaNewPdf(null);
+    } else {
+      const r = target.record;
+      setCmDate(r.isoDate);
+      setCmValues({ ...(r.values || {}) });
+      setCmNewFiles({});
     }
   }, [target]);
 
@@ -166,6 +178,68 @@ export function EditRecordModal({
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const handleCustomPdfChange = (
+    fieldKey: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      showToast('Hanya file PDF (.pdf) yang diperbolehkan.', 'error');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Ukuran PDF maksimal 10 MB.', 'error');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (dataUrl) {
+        setCmNewFiles((prev) => ({
+          ...prev,
+          [fieldKey]: {
+            base64: dataUrl,
+            fileName: file.name,
+            mimeType: 'application/pdf',
+          },
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleCustomImageChange = async (
+    fieldKey: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const resized = await resizeImageFileToDataUrl(file, 1024, 0.82);
+      setCmNewFiles((prev) => ({
+        ...prev,
+        [fieldKey]: {
+          base64: resized.dataUrl,
+          fileName: resized.fileName,
+          mimeType: resized.mimeType,
+        },
+      }));
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memproses foto.',
+        'error'
+      );
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -229,7 +303,7 @@ export function EditRecordModal({
             rootCause: isRootCause.trim(),
           },
         });
-      } else {
+      } else if (target.tipe === 'pansol') {
         if (!paDate || !paCreator.trim() || !paJudul.trim()) {
           showToast('Tgl Upload, Creator, dan Judul Pansol wajib diisi.', 'error');
           return;
@@ -248,6 +322,37 @@ export function EditRecordModal({
             pdfMimeType: paNewPdf?.mimeType,
           },
         });
+      } else {
+        if (!cmDate) {
+          showToast('Tanggal wajib diisi.', 'error');
+          return;
+        }
+        const cleanedValues: Record<string, string> = {};
+        for (const f of target.menu.fields) {
+          if (f.type === 'auto_time') {
+            cleanedValues[f.key] = target.record.values[f.key] || '';
+          } else if (f.type === 'pdf' || f.type === 'image') {
+            cleanedValues[f.key] =
+              cmNewFiles[f.key]?.base64 || target.record.values[f.key] || '';
+          } else {
+            const val = String(cmValues[f.key] ?? '').trim();
+            if (f.required && !val) {
+              showToast(`Kolom "${f.label}" wajib diisi.`, 'error');
+              return;
+            }
+            cleanedValues[f.key] = val;
+          }
+        }
+        await onSubmit({
+          tipe: 'custom',
+          menuId: target.menu.id,
+          original: target.record,
+          updated: {
+            tanggal: cmDate,
+            values: cleanedValues,
+            files: Object.keys(cmNewFiles).length > 0 ? cmNewFiles : undefined,
+          },
+        });
       }
       onClose();
     } finally {
@@ -260,6 +365,7 @@ export function EditRecordModal({
     briefing: 'Edit Materi Briefing',
     issue: 'Edit Log Gangguan Aplikasi',
     pansol: 'Edit Dokumen Pansol',
+    custom: target.tipe === 'custom' ? `Edit ${target.menu.name}` : 'Edit Data',
   };
 
   const Icon =
@@ -269,7 +375,9 @@ export function EditRecordModal({
       ? Megaphone
       : target.tipe === 'issue'
       ? AlertTriangle
-      : FileText;
+      : target.tipe === 'pansol'
+      ? FileText
+      : getCustomMenuIcon(target.menu.icon);
 
   const existingBriefingPhoto =
     target.tipe === 'briefing' && !brClearPhoto
@@ -623,6 +731,181 @@ export function EditRecordModal({
                   />
                 </label>
               </div>
+            </>
+          )}
+
+          {target.tipe === 'custom' && (
+            <>
+              <div>
+                <label className="block font-bold text-[#0F1F3D] mb-1">Tanggal</label>
+                <input
+                  type="date"
+                  value={cmDate}
+                  onChange={(e) => setCmDate(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                />
+              </div>
+
+              {target.menu.fields.map((f) => {
+                const val = cmValues[f.key] ?? '';
+                const newFile = cmNewFiles[f.key];
+
+                if (f.type === 'auto_time') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">
+                        {f.label} (terkunci)
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-3.5 h-3.5 text-[#1D4ED8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          readOnly
+                          value={`${val || '-'} WIB`}
+                          className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DCE6F5] bg-[#EEF3FA] font-bold text-slate-600 cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (f.type === 'textarea') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">
+                        {f.label}
+                        {f.required ? ' *' : ''}
+                      </label>
+                      <textarea
+                        rows={3}
+                        required={f.required}
+                        value={val}
+                        onChange={(e) =>
+                          setCmValues((prev) => ({
+                            ...prev,
+                            [f.key]: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                      />
+                    </div>
+                  );
+                }
+
+                if (f.type === 'select') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">
+                        {f.label}
+                        {f.required ? ' *' : ''}
+                      </label>
+                      <select
+                        required={f.required}
+                        value={val}
+                        onChange={(e) =>
+                          setCmValues((prev) => ({
+                            ...prev,
+                            [f.key]: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                      >
+                        {(f.options || []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                }
+
+                if (f.type === 'pdf') {
+                  return (
+                    <div key={f.key}>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">
+                        {f.label}
+                      </label>
+                      <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EDF4FE] text-[#1D4ED8] font-semibold cursor-pointer transition">
+                        <FileUp className="w-4 h-4" />
+                        <span>
+                          {newFile
+                            ? `PDF baru: ${newFile.fileName}`
+                            : val
+                            ? 'Ganti file PDF (opsional)'
+                            : 'Pilih file PDF (.pdf)'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          onChange={(e) => handleCustomPdfChange(f.key, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  );
+                }
+
+                if (f.type === 'image') {
+                  return (
+                    <div key={f.key} className="space-y-2">
+                      <label className="block font-bold text-[#0F1F3D]">
+                        {f.label}
+                      </label>
+                      {(newFile?.base64 || val) && (
+                        <img
+                          src={newFile?.base64 || val}
+                          alt={f.label}
+                          className="max-h-36 rounded-xl border border-[#DCE6F5] object-contain"
+                        />
+                      )}
+                      <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EDF4FE] text-[#1D4ED8] font-semibold cursor-pointer transition">
+                        <ImagePlus className="w-4 h-4" />
+                        <span>
+                          {newFile
+                            ? `Foto baru: ${newFile.fileName}`
+                            : 'Ganti foto / gambar (opsional)'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleCustomImageChange(f.key, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={f.key}>
+                    <label className="block font-bold text-[#0F1F3D] mb-1">
+                      {f.label}
+                      {f.required ? ' *' : ''}
+                    </label>
+                    <input
+                      type={
+                        f.type === 'number'
+                          ? 'number'
+                          : f.type === 'time'
+                          ? 'time'
+                          : 'text'
+                      }
+                      step={f.type === 'number' ? 'any' : undefined}
+                      required={f.required}
+                      value={val}
+                      onChange={(e) =>
+                        setCmValues((prev) => ({
+                          ...prev,
+                          [f.key]: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                    />
+                  </div>
+                );
+              })}
             </>
           )}
 

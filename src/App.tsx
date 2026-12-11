@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Clock3, FileText, Megaphone } from 'lucide-react';
 import { BriefingSection } from './components/BriefingSection';
+import { CustomMenuSection } from './components/CustomMenuSection';
 import { ExecutiveSummary } from './components/ExecutiveSummary';
 import { Header } from './components/Header';
 import { IssuesSection } from './components/IssuesSection';
@@ -11,6 +12,11 @@ import { OvertimeSection } from './components/OvertimeSection';
 import { PansolSection } from './components/PansolSection';
 import { BriefingPreviewModal } from './components/modals/BriefingPreviewModal';
 import { ConfigModal } from './components/modals/ConfigModal';
+import {
+  CustomFilePreviewModal,
+  type CustomFilePreviewTarget,
+} from './components/modals/CustomFilePreviewModal';
+import { CustomMenuManagerModal } from './components/modals/CustomMenuManagerModal';
 import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
 import { EditRecordModal } from './components/modals/EditRecordModal';
 import { GithubPushModal } from './components/modals/GithubPushModal';
@@ -29,18 +35,13 @@ import {
   type PansolRecord,
 } from './types/dashboard';
 import { filterDatasetByPeriod } from './utils/analytics';
-
-const TAB_ORDER: Record<DashboardTab, number> = {
-  briefing: 0,
-  overtime: 1,
-  issue: 2,
-  pansol: 3,
-};
+import { getCustomMenuIcon, getCustomMenuIdFromTab, isCustomTab } from './utils/customMenus';
 
 function DashboardShell() {
   const { session, isAdmin } = useAuth();
   const {
     dataset,
+    customMenus,
     config,
     syncStatus,
     customLogo,
@@ -55,11 +56,14 @@ function DashboardShell() {
   const [inputModalOpen, setInputModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [usersModalOpen, setUsersModalOpen] = useState(false);
+  const [menuManagerOpen, setMenuManagerOpen] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
   const [previewBriefing, setPreviewBriefing] =
     useState<BriefingRecord | null>(null);
   const [previewPansol, setPreviewPansol] =
     useState<PansolRecord | null>(null);
+  const [previewCustomFile, setPreviewCustomFile] =
+    useState<CustomFilePreviewTarget | null>(null);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
@@ -121,12 +125,7 @@ function DashboardShell() {
   }, [splashPhase]);
 
   const tabBarRef = useRef<HTMLDivElement>(null);
-  const tabRefs = useRef<Record<DashboardTab, HTMLButtonElement | null>>({
-    briefing: null,
-    overtime: null,
-    issue: null,
-    pansol: null,
-  });
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [pillRect, setPillRect] = useState<{
     left: number;
     top: number;
@@ -134,25 +133,57 @@ function DashboardShell() {
     height: number;
   } | null>(null);
 
+  const tabOrderMap = useMemo(() => {
+    const order: Record<string, number> = {
+      briefing: 0,
+      overtime: 1,
+      issue: 2,
+      pansol: 3,
+    };
+    customMenus.forEach((m, idx) => {
+      order[`custom:${m.id}`] = 4 + idx;
+    });
+    return order;
+  }, [customMenus]);
+
   const handleSelectTab = useCallback(
     (nextTab: DashboardTab) => {
       if (nextTab === activeTab) return;
       setTabDirection(
-        TAB_ORDER[nextTab] >= TAB_ORDER[activeTab] ? 'right' : 'left'
+        (tabOrderMap[nextTab] ?? 0) >= (tabOrderMap[activeTab] ?? 0)
+          ? 'right'
+          : 'left'
       );
       setActiveTab(nextTab);
     },
-    [activeTab]
+    [activeTab, tabOrderMap]
   );
+
+  useEffect(() => {
+    if (!isCustomTab(activeTab)) return;
+    const activeId = getCustomMenuIdFromTab(activeTab);
+    if (!customMenus.some((m) => m.id === activeId)) {
+      setActiveTab('briefing');
+    }
+  }, [activeTab, customMenus]);
 
   const scopedCounts = useMemo(() => {
     const byPeriod = filterDatasetByPeriod(dataset, selectedPeriod);
+    const customCounts: Record<string, number> = {};
+    customMenus.forEach((m) => {
+      const list = (byPeriod.customRecords || {})[m.id] || [];
+      customCounts[m.id] = selectedDate
+        ? list.filter((r) => r.isoDate === selectedDate).length
+        : list.length;
+    });
+
     if (!selectedDate) {
       return {
         briefing: byPeriod.briefing.length,
         overtime: byPeriod.overtime.length,
         issue: byPeriod.issues.length,
         pansol: (byPeriod.pansol || []).length,
+        custom: customCounts,
       };
     }
     return {
@@ -160,8 +191,9 @@ function DashboardShell() {
       overtime: byPeriod.overtime.filter((r) => r.isoDate === selectedDate).length,
       issue: byPeriod.issues.filter((r) => r.isoDate === selectedDate).length,
       pansol: (byPeriod.pansol || []).filter((r) => r.isoDate === selectedDate).length,
+      custom: customCounts,
     };
-  }, [dataset, selectedPeriod, selectedDate]);
+  }, [dataset, customMenus, selectedPeriod, selectedDate]);
 
   useLayoutEffect(() => {
     const updateIndicator = () => {
@@ -178,7 +210,7 @@ function DashboardShell() {
     updateIndicator();
     window.addEventListener('resize', updateIndicator);
     return () => window.removeEventListener('resize', updateIndicator);
-  }, [activeTab, scopedCounts, session, splashPhase]);
+  }, [activeTab, scopedCounts, customMenus, session, splashPhase]);
 
   const tabs: Array<{
     id: DashboardTab;
@@ -200,7 +232,19 @@ function DashboardShell() {
       count: scopedCounts.pansol,
       Icon: FileText,
     },
+    ...customMenus.map((m) => ({
+      id: `custom:${m.id}` as DashboardTab,
+      label: m.name,
+      count: scopedCounts.custom[m.id] ?? 0,
+      Icon: getCustomMenuIcon(m.icon),
+    })),
   ];
+
+  const activeCustomMenu = useMemo(() => {
+    if (!isCustomTab(activeTab)) return null;
+    const id = getCustomMenuIdFromTab(activeTab);
+    return customMenus.find((m) => m.id === id) ?? null;
+  }, [activeTab, customMenus]);
 
   const initialModalTab: InputTab = activeTab;
 
@@ -231,6 +275,7 @@ function DashboardShell() {
             onOpenInputModal={() => setInputModalOpen(true)}
             onOpenConfigModal={() => setConfigModalOpen(true)}
             onOpenUsersModal={() => setUsersModalOpen(true)}
+            onOpenMenuManagerModal={() => setMenuManagerOpen(true)}
             onOpenGithubModal={() => setGithubModalOpen(true)}
           />
 
@@ -346,6 +391,18 @@ function DashboardShell() {
                   }
                 />
               )}
+              {activeCustomMenu && (
+                <CustomMenuSection
+                  menu={activeCustomMenu}
+                  onPreviewFile={setPreviewCustomFile}
+                  onEditRecord={(menu, record) =>
+                    setEditTarget({ tipe: 'custom', menu, record })
+                  }
+                  onDeleteRecord={(menu, record) =>
+                    setDeleteTarget({ tipe: 'custom', menu, record })
+                  }
+                />
+              )}
             </div>
           </main>
 
@@ -385,6 +442,18 @@ function DashboardShell() {
       <UserManagementModal
         open={usersModalOpen}
         onClose={() => setUsersModalOpen(false)}
+      />
+      <CustomMenuManagerModal
+        open={menuManagerOpen && isAdmin}
+        onClose={() => setMenuManagerOpen(false)}
+        onSelectCreatedTab={(menuId) => {
+          setMenuManagerOpen(false);
+          handleSelectTab(`custom:${menuId}`);
+        }}
+      />
+      <CustomFilePreviewModal
+        target={previewCustomFile}
+        onClose={() => setPreviewCustomFile(null)}
       />
       <GithubPushModal
         open={githubModalOpen && isAdmin}

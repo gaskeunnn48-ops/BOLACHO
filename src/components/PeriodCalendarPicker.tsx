@@ -78,6 +78,12 @@ export function PeriodCalendarPicker() {
       months.add(r.periodKey);
       dates.add(r.isoDate);
     });
+    Object.values(dataset.customRecords || {}).forEach((list) => {
+      list.forEach((r) => {
+        months.add(r.periodKey);
+        dates.add(r.isoDate);
+      });
+    });
     return { activeMonths: months, activeDates: dates };
   }, [dataset]);
 

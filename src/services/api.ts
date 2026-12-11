@@ -3,6 +3,8 @@ import type {
   AppConfig,
   AppendRowPayload,
   BriefingRecord,
+  CustomMenuDef,
+  CustomRecord,
   DashboardDataset,
   DeleteTarget,
   GithubCommitSummary,
@@ -90,6 +92,15 @@ interface RawGasPansol {
   judul?: string;
   pdfFileName?: string;
   pdfUrl?: string;
+}
+
+interface RawGasCustomRecord {
+  id?: string;
+  menuId?: string;
+  tanggal?: string;
+  values?: Record<string, string>;
+  createdAt?: string;
+  createdBy?: string;
 }
 
 async function postGasJson<T>(url: string, body: unknown): Promise<T> {
@@ -185,6 +196,8 @@ function hydrateGasDataset(raw: {
   briefing?: RawGasBriefing[];
   issues?: RawGasIssue[];
   pansol?: RawGasPansol[];
+  customMenus?: CustomMenuDef[];
+  customRecords?: Record<string, RawGasCustomRecord[]>;
 }): DashboardDataset {
   const overtime: OvertimeRecord[] = [];
   (raw.overtime || []).forEach((item, idx) => {
@@ -263,7 +276,37 @@ function hydrateGasDataset(raw: {
     });
   });
 
-  return { overtime, briefing, issues, pansol };
+  const customMenus: CustomMenuDef[] = Array.isArray(raw.customMenus)
+    ? raw.customMenus
+    : [];
+  const customRecords: Record<string, CustomRecord[]> = {};
+  const rawCustomRecords = raw.customRecords || {};
+
+  customMenus.forEach((menu) => {
+    const list = Array.isArray(rawCustomRecords[menu.id])
+      ? rawCustomRecords[menu.id]
+      : [];
+    const hydratedList: CustomRecord[] = [];
+    list.forEach((item, idx) => {
+      const dt = parseFlexibleDate(item.tanggal || '');
+      if (!dt) return;
+      hydratedList.push({
+        id: item.id || `gas-cm-${menu.id}-${idx}`,
+        menuId: menu.id,
+        isoDate: formatIsoDate(dt),
+        dateObj: dt,
+        dateKey: formatDateKey(dt),
+        fullDate: formatFullDate(dt),
+        periodKey: formatPeriodKey(dt),
+        values: item.values || {},
+        createdAt: item.createdAt,
+        createdBy: item.createdBy,
+      });
+    });
+    customRecords[menu.id] = hydratedList;
+  });
+
+  return { overtime, briefing, issues, pansol, customMenus, customRecords };
 }
 
 export async function fetchCsvDataset(csvUrl: string): Promise<DashboardDataset> {
@@ -299,6 +342,8 @@ export async function fetchLiveDashboardData(
         briefing?: RawGasBriefing[];
         issues?: RawGasIssue[];
         pansol?: RawGasPansol[];
+        customMenus?: CustomMenuDef[];
+        customRecords?: Record<string, RawGasCustomRecord[]>;
       };
       error?: string;
     }>(config.webhookUrl, {
@@ -444,12 +489,20 @@ function serializeRecordSummary(target: DeleteTarget | UpdateRecordPayload) {
       rootCause: r.rootCause,
     };
   }
+  if (target.tipe === 'pansol') {
+    const r = 'record' in target ? target.record : target.original;
+    return {
+      id: r.id,
+      tanggal: r.isoDate,
+      creator: r.creator,
+      judul: r.judul,
+    };
+  }
   const r = 'record' in target ? target.record : target.original;
   return {
     id: r.id,
+    menuId: r.menuId,
     tanggal: r.isoDate,
-    creator: r.creator,
-    judul: r.judul,
   };
 }
 
@@ -464,6 +517,7 @@ export async function updateRecordApi(
       action: 'updateRecord',
       token,
       tipe: payload.tipe,
+      menuId: payload.tipe === 'custom' ? payload.menuId : undefined,
       id: payload.original.id,
       original: serializeRecordSummary(payload),
       record: payload.updated,
@@ -485,6 +539,7 @@ export async function deleteRecordApi(
       action: 'deleteRecord',
       token,
       tipe: target.tipe,
+      menuId: target.tipe === 'custom' ? target.menu.id : undefined,
       target: serializeRecordSummary(target),
     }
   );
@@ -623,4 +678,53 @@ export async function pushGithubCommitApi(
     token,
     ...payload,
   });
+}
+
+export interface CustomMenuMutationResponse {
+  ok: boolean;
+  menu?: CustomMenuDef;
+  menus?: CustomMenuDef[];
+  error?: string;
+}
+
+function translateLegacyAppsScriptError(errorMsg?: string): string | undefined {
+  if (!errorMsg) return errorMsg;
+  if (errorMsg.includes('Action POST tidak dikenal')) {
+    return 'Backend Google Apps Script belum mendukung Kelola Menu Dinamis (butuh Code.gs v2.4). Silakan salin Code.gs terbaru ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.';
+  }
+  return errorMsg;
+}
+
+export async function saveCustomMenuApi(
+  config: AppConfig,
+  token: string,
+  menu: CustomMenuDef
+): Promise<CustomMenuMutationResponse> {
+  const res = await postGasJson<CustomMenuMutationResponse>(config.webhookUrl, {
+    action: 'saveCustomMenu',
+    token,
+    menu,
+  });
+  return {
+    ...res,
+    error: translateLegacyAppsScriptError(res.error),
+  };
+}
+
+export async function deleteCustomMenuApi(
+  config: AppConfig,
+  token: string,
+  menuId: string,
+  deleteSheet = false
+): Promise<CustomMenuMutationResponse> {
+  const res = await postGasJson<CustomMenuMutationResponse>(config.webhookUrl, {
+    action: 'deleteCustomMenu',
+    token,
+    menuId,
+    deleteSheet,
+  });
+  return {
+    ...res,
+    error: translateLegacyAppsScriptError(res.error),
+  };
 }

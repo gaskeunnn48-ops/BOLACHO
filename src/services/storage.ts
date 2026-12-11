@@ -136,6 +136,15 @@ export function saveSession(session: AuthSession | null): void {
 }
 
 function rehydrateDates(raw: DashboardDataset): DashboardDataset {
+  const rawCustomRecords = raw.customRecords || {};
+  const customRecords: NonNullable<DashboardDataset['customRecords']> = {};
+  Object.keys(rawCustomRecords).forEach((menuId) => {
+    customRecords[menuId] = (rawCustomRecords[menuId] || []).map((r) => ({
+      ...r,
+      dateObj: parseFlexibleDate(r.isoDate) ?? new Date(r.dateObj),
+    }));
+  });
+
   return {
     overtime: (raw.overtime || []).map((r) => ({
       ...r,
@@ -153,6 +162,8 @@ function rehydrateDates(raw: DashboardDataset): DashboardDataset {
       ...r,
       dateObj: parseFlexibleDate(r.isoDate) ?? new Date(r.dateObj),
     })),
+    customMenus: Array.isArray(raw.customMenus) ? raw.customMenus : [],
+    customRecords,
   };
 }
 
