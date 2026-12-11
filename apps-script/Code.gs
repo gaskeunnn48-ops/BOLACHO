@@ -1694,7 +1694,7 @@ function saveGithubConfigAction(payload) {
   var owner = String((payload && payload.owner) || current.owner).trim();
   var repo = String((payload && payload.repo) || current.repo).trim();
   var branch = sanitizeBranchName((payload && payload.branch) || current.branch) || 'main';
-  var newToken = String((payload && payload.token) || '').trim();
+  var newToken = String((payload && payload.githubToken) || '').trim();
   var clearToken = Boolean(payload && payload.clearToken);
 
   if (!owner || !repo) {

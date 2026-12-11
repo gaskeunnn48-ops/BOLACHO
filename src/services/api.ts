@@ -553,14 +553,18 @@ export async function saveGithubConfigApi(
     owner: string;
     repo: string;
     branch: string;
-    token?: string;
+    githubToken?: string;
     clearToken?: boolean;
   }
 ): Promise<GithubConfigResponse> {
   return postGasJson<GithubConfigResponse>(config.webhookUrl, {
     action: 'saveGithubConfig',
     token,
-    ...payload,
+    owner: payload.owner,
+    repo: payload.repo,
+    branch: payload.branch,
+    githubToken: payload.githubToken,
+    clearToken: payload.clearToken,
   });
 }
 

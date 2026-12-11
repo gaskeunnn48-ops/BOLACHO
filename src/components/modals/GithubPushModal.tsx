@@ -253,7 +253,7 @@ export function GithubPushModal({ open, onClose }: GithubPushModalProps) {
         owner: cfgOwner.trim(),
         repo: cfgRepo.trim(),
         branch: cfgBranch.trim() || 'main',
-        token: clearToken ? undefined : cfgToken.trim() || undefined,
+        githubToken: clearToken ? undefined : cfgToken.trim() || undefined,
         clearToken,
       });
       if (!res.ok || !res.config) {
