@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type {
@@ -53,6 +54,19 @@ import {
   formatPeriodKey,
   parseFlexibleDate,
 } from '../utils/dates';
+import {
+  type DashboardNotification,
+  detectNewRecordNotifications,
+  extractAllRecordIds,
+  extractPayloadTrackingKeys,
+  loadNotifSoundEnabled,
+  loadSeenRecordIds,
+  loadStoredNotifications,
+  playNotificationChime,
+  saveNotifSoundEnabled,
+  saveSeenRecordIds,
+  saveStoredNotifications,
+} from '../utils/notifications';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 
@@ -70,6 +84,13 @@ interface DashboardContextValue {
   pendingQueue: PendingQueueItem[];
   customLogo: string | null;
   updateCustomLogo: (dataUrl: string | null) => void;
+  notifications: DashboardNotification[];
+  unreadNotificationCount: number;
+  soundEnabled: boolean;
+  toggleSoundEnabled: () => void;
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
   syncData: (manual?: boolean) => Promise<void>;
   saveConfig: (next: AppConfig) => void;
   addOvertimeRows: (rows: AppendOvertimePayload[]) => Promise<void>;
@@ -204,8 +225,26 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     loadPendingQueue()
   );
   const [customLogo, setCustomLogo] = useState<string | null>(() => loadCustomLogo());
+  const [notifications, setNotifications] = useState<DashboardNotification[]>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() =>
+    loadNotifSoundEnabled()
+  );
+  const knownIdsRef = useRef<Set<string> | null>(null);
+  const activeNotifUserRef = useRef<string>('');
 
   const availablePeriods = useMemo(() => getAvailablePeriods(dataset), [dataset]);
+
+  useEffect(() => {
+    const username = session?.username?.trim() || '';
+    activeNotifUserRef.current = username;
+    if (!username) {
+      knownIdsRef.current = null;
+      setNotifications([]);
+      return;
+    }
+    knownIdsRef.current = loadSeenRecordIds(username);
+    setNotifications(loadStoredNotifications(username));
+  }, [session?.username]);
 
   useEffect(() => {
     if (selectedPeriod !== 'ALL' && !availablePeriods.includes(selectedPeriod)) {
@@ -244,6 +283,49 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setSyncStatus('syncing');
       try {
         const remote = await fetchLiveDashboardData(config, session.token);
+        const username = activeNotifUserRef.current || session.username;
+        const allIds = extractAllRecordIds(remote);
+        if (knownIdsRef.current === null) {
+          knownIdsRef.current = allIds;
+          saveSeenRecordIds(username, allIds);
+        } else {
+          const incoming = detectNewRecordNotifications(
+            remote,
+            knownIdsRef.current
+          );
+          allIds.forEach((id) => knownIdsRef.current?.add(id));
+          saveSeenRecordIds(username, knownIdsRef.current);
+
+          if (incoming.length > 0) {
+            setNotifications((prev) => {
+              const existingRecordIds = new Set(prev.map((n) => n.recordId));
+              const fresh = incoming.filter(
+                (n) => !existingRecordIds.has(n.recordId)
+              );
+              if (fresh.length === 0) return prev;
+              const merged = [...fresh, ...prev].slice(0, 30);
+              saveStoredNotifications(username, merged);
+              return merged;
+            });
+
+            if (incoming.length === 1) {
+              const item = incoming[0];
+              showToast(
+                `Informasi baru (${item.moduleLabel}): ${item.title}`,
+                'info'
+              );
+            } else {
+              showToast(
+                `${incoming.length} informasi baru masuk di dashboard. Klik lonceng notifikasi untuk melihat.`,
+                'info'
+              );
+            }
+            if (soundEnabled) {
+              playNotificationChime();
+            }
+          }
+        }
+
         setDataset(remote);
         const remotePeriods = getAvailablePeriods(remote);
         setSelectedPeriodState((prev) => {
@@ -267,7 +349,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [config, session, showToast]
+    [config, session, showToast, soundEnabled]
   );
 
   useEffect(() => {
@@ -277,7 +359,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     if (config.dataMode === 'demo') return;
     const interval = window.setInterval(() => {
       void syncData(false);
-    }, 60000);
+    }, 30000);
     return () => window.clearInterval(interval);
   }, [session, config.dataMode, syncData]);
 
@@ -339,6 +421,16 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         }
         return next;
       });
+
+      const submittedKeys = extractPayloadTrackingKeys(
+        rows as Array<{ id: string; tipe: string; menuId?: string }>
+      );
+      if (submittedKeys.length > 0 && activeNotifUserRef.current) {
+        const currentKnown = knownIdsRef.current ?? new Set<string>();
+        submittedKeys.forEach((k) => currentKnown.add(k));
+        knownIdsRef.current = currentKnown;
+        saveSeenRecordIds(activeNotifUserRef.current, currentKnown);
+      }
 
       if (config.dataMode === 'demo') {
         showToast(`${label} berhasil disimpan (Demo Lokal).`, 'success');
@@ -861,6 +953,50 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const toggleSoundEnabled = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveNotifSoundEnabled(next);
+      showToast(
+        next ? 'Suara notifikasi diaktifkan.' : 'Suara notifikasi dimatikan.',
+        'info'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const markNotificationRead = useCallback((id: string) => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+      if (activeNotifUserRef.current) {
+        saveStoredNotifications(activeNotifUserRef.current, next);
+      }
+      return next;
+    });
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, read: true }));
+      if (activeNotifUserRef.current) {
+        saveStoredNotifications(activeNotifUserRef.current, next);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearNotifications = useCallback(() => {
+    setNotifications([]);
+    if (activeNotifUserRef.current) {
+      saveStoredNotifications(activeNotifUserRef.current, []);
+    }
+  }, []);
+
   return (
     <DashboardContext.Provider
       value={{
@@ -877,6 +1013,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         pendingQueue,
         customLogo,
         updateCustomLogo,
+        notifications,
+        unreadNotificationCount,
+        soundEnabled,
+        toggleSoundEnabled,
+        markNotificationRead,
+        markAllNotificationsRead,
+        clearNotifications,
         syncData,
         saveConfig,
         addOvertimeRows,

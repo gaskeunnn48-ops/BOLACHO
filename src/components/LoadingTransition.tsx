@@ -8,6 +8,7 @@ interface LoadingTransitionProps {
   statusText: string;
   progressDone: boolean;
   customLogo: string | null;
+  variant?: 'login' | 'logout';
 }
 
 export function LoadingTransition({
@@ -18,16 +19,20 @@ export function LoadingTransition({
   statusText,
   progressDone,
   customLogo,
+  variant = 'login',
 }: LoadingTransitionProps) {
   if (!visible) return null;
 
   const logoSrc = customLogo || bolaIconUrl;
+  const isLogout = variant === 'logout';
 
   return (
     <div
       role="status"
       aria-live="polite"
       className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#091836] via-[#133583] to-[#2563EB] text-white px-6 transition-all duration-300 ease-out ${
+        isLogout ? 'bola-logout-in ' : ''
+      }${
         fading
           ? 'opacity-0 scale-[1.02] pointer-events-none'
           : 'opacity-100 scale-100'
@@ -43,7 +48,9 @@ export function LoadingTransition({
         <div className="relative w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center bola-float">
           <svg
             viewBox="0 0 200 200"
-            className="pointer-events-none absolute inset-0 w-full h-full bola-orbit-spin"
+            className={`pointer-events-none absolute inset-0 w-full h-full ${
+              isLogout ? 'bola-orbit-spin-reverse' : 'bola-orbit-spin'
+            }`}
             fill="none"
           >
             <ellipse
@@ -87,9 +94,14 @@ export function LoadingTransition({
 
         {/* User greeting badge */}
         <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/15 border border-white/20 backdrop-blur-sm text-[11px] font-semibold text-white">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span
+            className={`w-2 h-2 rounded-full animate-pulse ${
+              isLogout ? 'bg-sky-300' : 'bg-emerald-400'
+            }`}
+          />
           <span>
-            Selamat datang, <strong>{username}</strong> · {roleLabel}
+            {isLogout ? 'Sampai jumpa,' : 'Selamat datang,'}{' '}
+            <strong>{username}</strong> · {roleLabel}
           </span>
         </div>
 

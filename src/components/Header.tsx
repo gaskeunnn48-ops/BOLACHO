@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  CheckCheck,
   ChevronDown,
   Database,
   ExternalLink,
@@ -10,14 +12,21 @@ import {
   Printer,
   RefreshCw,
   Settings,
+  Trash2,
   Upload,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { ROLE_LABELS } from '../types/dashboard';
+import { type DashboardTab, ROLE_LABELS } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
 import { resizeImageFileToDataUrl } from '../utils/imageResize';
+import {
+  type DashboardNotification,
+  formatRelativeTimeId,
+} from '../utils/notifications';
 import { sanitizeSafeUrl } from '../utils/security';
 import { BolaLogo } from './BolaLogo';
 import { PeriodCalendarPicker } from './PeriodCalendarPicker';
@@ -28,6 +37,8 @@ interface HeaderProps {
   onOpenUsersModal: () => void;
   onOpenMenuManagerModal: () => void;
   onOpenGithubModal: () => void;
+  onSelectTab: (tab: DashboardTab) => void;
+  onRequestLogout: () => void;
 }
 
 export function Header({
@@ -36,8 +47,10 @@ export function Header({
   onOpenUsersModal,
   onOpenMenuManagerModal,
   onOpenGithubModal,
+  onSelectTab,
+  onRequestLogout,
 }: HeaderProps) {
-  const { session, canInput, isAdmin, logout } = useAuth();
+  const { session, canInput, isAdmin } = useAuth();
   const {
     config,
     syncStatus,
@@ -45,18 +58,33 @@ export function Header({
     pendingQueue,
     customLogo,
     updateCustomLogo,
+    selectedPeriod,
+    setSelectedPeriod,
+    setSelectedDate,
+    notifications,
+    unreadNotificationCount,
+    soundEnabled,
+    toggleSoundEnabled,
+    markNotificationRead,
+    markAllNotificationsRead,
+    clearNotifications,
     syncData,
   } = useDashboard();
   const { showToast } = useToast();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -199,6 +227,161 @@ export function Header({
             </button>
           )}
 
+          {/* Real-time New Input Notification Bell */}
+          <div className="relative" ref={notifRef}>
+            <button
+              type="button"
+              aria-label="Notifikasi inputan baru"
+              title={
+                unreadNotificationCount > 0
+                  ? `${unreadNotificationCount} inputan baru belum dibaca`
+                  : 'Notifikasi inputan baru'
+              }
+              onClick={() => {
+                setMenuOpen(false);
+                setNotifOpen((v) => !v);
+              }}
+              className="relative w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white transition"
+            >
+              <Bell
+                className={`w-4 h-4 ${
+                  unreadNotificationCount > 0 ? 'bola-bell-ring text-blue-100' : ''
+                }`}
+              />
+              {unreadNotificationCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-extrabold flex items-center justify-center shadow ring-2 ring-[#0E2452] animate-pulse">
+                  {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white text-[#0F1F3D] border border-[#E1EAF6] shadow-2xl overflow-hidden z-50">
+                <div className="px-3.5 py-2.5 bg-[#F8FBFF] border-b border-[#E1EAF6] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                    <span className="text-xs font-extrabold text-[#0F1F3D]">
+                      Notifikasi Terbaru
+                    </span>
+                    {unreadNotificationCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#DCE9FE] text-[#1D4ED8] text-[10px] font-bold">
+                        {unreadNotificationCount} baru
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={toggleSoundEnabled}
+                      title={
+                        soundEnabled
+                          ? 'Matikan suara notifikasi'
+                          : 'Aktifkan suara notifikasi'
+                      }
+                      className="p-1.5 rounded-full text-slate-500 hover:text-[#1D4ED8] hover:bg-[#EDF4FE] transition"
+                    >
+                      {soundEnabled ? (
+                        <Volume2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                    </button>
+                    {unreadNotificationCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllNotificationsRead}
+                        title="Tandai semua sudah dibaca"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#EDF4FE] hover:bg-[#DCE9FE] text-[#1D4ED8] text-[10px] font-bold transition"
+                      >
+                        <CheckCheck className="w-3 h-3" />
+                        Tandai dibaca
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
+                  {notifications.length === 0 ? (
+                    <div className="py-8 px-4 text-center space-y-1">
+                      <div className="text-xs font-bold text-[#0F1F3D]">
+                        Belum ada notifikasi baru
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Saat pengguna lain menambahkan Briefing, Overtime, Log
+                        Gangguan, atau Pansol baru, pemberitahuan otomatis muncul di
+                        sini.
+                      </p>
+                    </div>
+                  ) : (
+                    notifications.map((item: DashboardNotification) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          markNotificationRead(item.id);
+                          setNotifOpen(false);
+                          setSelectedDate('');
+                          if (
+                            item.periodKey &&
+                            selectedPeriod !== 'ALL' &&
+                            selectedPeriod !== item.periodKey
+                          ) {
+                            setSelectedPeriod(item.periodKey);
+                          }
+                          onSelectTab(item.tab);
+                        }}
+                        className={`w-full px-3.5 py-2.5 text-left transition flex items-start gap-2.5 ${
+                          item.read
+                            ? 'bg-white hover:bg-[#F8FBFF]'
+                            : 'bg-[#EFF6FF]/75 hover:bg-[#E0ECFF]/70'
+                        }`}
+                      >
+                        <span
+                          className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                            item.read ? 'bg-slate-300' : 'bg-[#2563EB]'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#DCE9FE] text-[#1D4ED8] text-[9.5px] font-extrabold">
+                              {item.moduleLabel}
+                            </span>
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              {formatRelativeTimeId(item.detectedAt)}
+                            </span>
+                          </div>
+                          <div className="text-xs font-bold text-[#0F1F3D] truncate mt-1">
+                            {item.title}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 truncate mt-0.5">
+                            {item.subtitle}
+                          </div>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+
+                {notifications.length > 0 && (
+                  <div className="px-3.5 py-2 bg-[#F8FBFF] border-t border-[#E1EAF6] flex items-center justify-between">
+                    <span className="text-[10px] text-slate-400">
+                      Auto-cek setiap 30 detik
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearNotifications}
+                      className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-500 hover:text-rose-600 transition"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Bersihkan riwayat
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="relative" ref={menuRef}>
             <button
               type="button"
@@ -308,7 +491,7 @@ export function Header({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    void logout(config);
+                    onRequestLogout();
                   }}
                   className="w-full px-3.5 py-1.5 text-left text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center gap-2"
                 >

@@ -38,7 +38,7 @@ import { filterDatasetByPeriod } from './utils/analytics';
 import { getCustomMenuIcon, getCustomMenuIdFromTab, isCustomTab } from './utils/customMenus';
 
 function DashboardShell() {
-  const { session, isAdmin } = useAuth();
+  const { session, isAdmin, logout } = useAuth();
   const {
     dataset,
     customMenus,
@@ -72,6 +72,50 @@ function DashboardShell() {
   );
   const [minSplashElapsed, setMinSplashElapsed] = useState(false);
   const prevSessionTokenRef = useRef<string | null>(null);
+
+  const [logoutPhase, setLogoutPhase] = useState<
+    'hidden' | 'exiting' | 'done' | 'fading'
+  >('hidden');
+  const [logoutSnapshot, setLogoutSnapshot] = useState<{
+    username: string;
+    roleLabel: string;
+  } | null>(null);
+  const logoutTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      logoutTimersRef.current.forEach((id) => window.clearTimeout(id));
+      logoutTimersRef.current = [];
+    };
+  }, []);
+
+  const handleRequestLogout = useCallback(() => {
+    if (!session || logoutPhase !== 'hidden') return;
+    logoutTimersRef.current.forEach((id) => window.clearTimeout(id));
+    logoutTimersRef.current = [];
+
+    setLogoutSnapshot({
+      username: session.username,
+      roleLabel: ROLE_LABELS[session.role],
+    });
+    setLogoutPhase('exiting');
+
+    const t1 = window.setTimeout(() => {
+      void logout(config);
+      setLogoutPhase('done');
+    }, 420);
+
+    const t2 = window.setTimeout(() => {
+      setLogoutPhase('fading');
+    }, 900);
+
+    const t3 = window.setTimeout(() => {
+      setLogoutPhase('hidden');
+      setLogoutSnapshot(null);
+    }, 1240);
+
+    logoutTimersRef.current = [t1, t2, t3];
+  }, [session, logoutPhase, logout, config]);
 
   useEffect(() => {
     if (!session) {
@@ -261,14 +305,29 @@ function DashboardShell() {
       ? 'Dashboard siap ditampilkan...'
       : 'Memuat data Briefing, Overtime & Log Aplikasi...';
 
+  const logoutStatusText =
+    logoutPhase === 'exiting'
+      ? 'Menutup sesi dashboard dengan aman...'
+      : 'Mengalihkan ke halaman login...';
+
+  const showLogoutOverlay =
+    logoutPhase !== 'hidden' && logoutSnapshot !== null;
+  const showLoginOverlay = Boolean(session) && !showLogoutOverlay;
+
   return (
     <>
       {!session ? (
-        <LoginGateway />
+        <div className={logoutPhase === 'fading' ? 'bola-login-enter' : ''}>
+          <LoginGateway />
+        </div>
       ) : (
         <div
           className={`min-h-screen flex flex-col ${
-            splashPhase === 'fading' ? 'bola-dashboard-enter' : ''
+            logoutPhase === 'exiting'
+              ? 'bola-dashboard-exit pointer-events-none'
+              : splashPhase === 'fading'
+              ? 'bola-dashboard-enter'
+              : ''
           }`}
         >
           <Header
@@ -277,6 +336,8 @@ function DashboardShell() {
             onOpenUsersModal={() => setUsersModalOpen(true)}
             onOpenMenuManagerModal={() => setMenuManagerOpen(true)}
             onOpenGithubModal={() => setGithubModalOpen(true)}
+            onSelectTab={handleSelectTab}
+            onRequestLogout={handleRequestLogout}
           />
 
           <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-6 lg:px-8 pb-7 space-y-3.5">
@@ -459,14 +520,27 @@ function DashboardShell() {
         open={githubModalOpen && isAdmin}
         onClose={() => setGithubModalOpen(false)}
       />
-      {session && (
+      {showLoginOverlay && session && (
         <LoadingTransition
+          variant="login"
           visible={splashPhase !== 'hidden'}
           fading={splashPhase === 'fading'}
           username={session.username}
           roleLabel={ROLE_LABELS[session.role]}
           statusText={splashStatusText}
           progressDone={initialDataReady}
+          customLogo={customLogo}
+        />
+      )}
+      {showLogoutOverlay && logoutSnapshot && (
+        <LoadingTransition
+          variant="logout"
+          visible={showLogoutOverlay}
+          fading={logoutPhase === 'fading'}
+          username={logoutSnapshot.username}
+          roleLabel={logoutSnapshot.roleLabel}
+          statusText={logoutStatusText}
+          progressDone={logoutPhase === 'done' || logoutPhase === 'fading'}
           customLogo={customLogo}
         />
       )}

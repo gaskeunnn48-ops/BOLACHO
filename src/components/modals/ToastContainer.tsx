@@ -14,7 +14,7 @@ export function ToastContainer() {
             ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100'
             : t.type === 'error'
             ? 'bg-rose-950/95 border-rose-500/40 text-rose-100'
-            : 'bg-navy-900/95 border-slate-700 text-slate-100';
+            : 'bg-[#0F1F3D]/95 border-[#3B82F6]/40 text-blue-50';
 
         const Icon =
           t.type === 'success'
