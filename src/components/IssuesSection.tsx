@@ -200,7 +200,7 @@ export function IssuesSection({
                           {item.fullDate}
                         </div>
                         <div className="text-[10.5px] text-slate-500">
-                          {formatDayNameId(item.dateObj)} · {item.jamMulai}
+                          {formatDayNameId(item.dateObj)} · {item.jamMulai} WIB
                         </div>
                       </td>
                       <td className="py-2 px-3.5 whitespace-nowrap align-top">

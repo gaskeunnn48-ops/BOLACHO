@@ -26,6 +26,7 @@ import {
   formatFullDate,
   formatIsoDate,
   formatPeriodKey,
+  normalizeTimeHhMm,
   parseFlexibleDate,
 } from '../utils/dates';
 import { calculateOtSchedule, normalizeShiftCode } from '../utils/shifts';
@@ -251,7 +252,7 @@ function hydrateGasDataset(raw: {
       fullDate: formatFullDate(dt),
       periodKey: formatPeriodKey(dt),
       aplikasi: String(item.aplikasi || 'LAIN - LAIN').toUpperCase(),
-      jamMulai: String(item.jamMulai || '00:00'),
+      jamMulai: normalizeTimeHhMm(item.jamMulai, '00:00'),
       downtime: parseInt(String(item.downtime || 0), 10) || 0,
       rootCause: String(item.rootCause || ''),
     });
@@ -268,7 +269,7 @@ function hydrateGasDataset(raw: {
       dateKey: formatDateKey(dt),
       fullDate: formatFullDate(dt),
       periodKey: formatPeriodKey(dt),
-      jamUpload: String(item.jamUpload || '00:00').slice(0, 5),
+      jamUpload: normalizeTimeHhMm(item.jamUpload, '00:00'),
       creator: String(item.creator || 'CHO TEAM').trim().toUpperCase(),
       judul: String(item.judul || ''),
       pdfFileName: String(item.pdfFileName || 'dokumen.pdf'),
@@ -290,6 +291,12 @@ function hydrateGasDataset(raw: {
     list.forEach((item, idx) => {
       const dt = parseFlexibleDate(item.tanggal || '');
       if (!dt) return;
+      const normalizedValues: Record<string, string> = { ...(item.values || {}) };
+      menu.fields.forEach((f) => {
+        if ((f.type === 'time' || f.type === 'auto_time') && normalizedValues[f.key]) {
+          normalizedValues[f.key] = normalizeTimeHhMm(normalizedValues[f.key], '');
+        }
+      });
       hydratedList.push({
         id: item.id || `gas-cm-${menu.id}-${idx}`,
         menuId: menu.id,
@@ -298,7 +305,7 @@ function hydrateGasDataset(raw: {
         dateKey: formatDateKey(dt),
         fullDate: formatFullDate(dt),
         periodKey: formatPeriodKey(dt),
-        values: item.values || {},
+        values: normalizedValues,
         createdAt: item.createdAt,
         createdBy: item.createdBy,
       });

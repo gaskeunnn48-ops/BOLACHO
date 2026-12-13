@@ -192,3 +192,34 @@ export function formatMonthShortName(periodKey: string | null): string {
   return MONTHS_ID_FULL[monthIdx] ?? match[2];
 }
 
+export function normalizeTimeHhMm(raw: unknown, fallback = '00:00'): string {
+  if (raw instanceof Date && !isNaN(raw.getTime())) {
+    return `${String(raw.getHours()).padStart(2, '0')}:${String(
+      raw.getMinutes()
+    ).padStart(2, '0')}`;
+  }
+
+  const text = String(raw ?? '').trim();
+  if (!text) return fallback;
+
+  const timeMatch = text.match(
+    /(?:^|[\sT])(\d{1,2})[:.](\d{2})(?::\d{2})?(?:\.\d+)?(?=$|[\s,]|GMT|UTC|WIB|WITA|WIT|Z)/i
+  );
+  if (timeMatch) {
+    const hh = Number(timeMatch[1]);
+    const mm = Number(timeMatch[2]);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    }
+  }
+
+  const parsed = new Date(text);
+  if (!isNaN(parsed.getTime())) {
+    return `${String(parsed.getHours()).padStart(2, '0')}:${String(
+      parsed.getMinutes()
+    ).padStart(2, '0')}`;
+  }
+
+  return fallback;
+}
+

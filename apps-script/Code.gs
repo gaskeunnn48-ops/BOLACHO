@@ -803,14 +803,41 @@ function savePansolPdf(row, recordId) {
   return 'https://drive.google.com/file/d/' + file.getId() + '/view';
 }
 
-function formatCellTime(val, ss) {
+function formatCellTime(val, ss, displayVal) {
+  var disp = String(displayVal || '').trim();
+  if (disp) {
+    var dMatch = disp.match(/(?:^|[\sT])(\d{1,2})[:.](\d{2})(?::\d{2})?(?=$|[\s,]|WIB|WITA|WIT)/i);
+    if (dMatch) {
+      var dHh = parseInt(dMatch[1], 10);
+      var dMm = parseInt(dMatch[2], 10);
+      if (dHh >= 0 && dHh <= 23 && dMm >= 0 && dMm <= 59) {
+        return (dHh < 10 ? '0' : '') + dHh + ':' + (dMm < 10 ? '0' : '') + dMm;
+      }
+    }
+  }
   if (val instanceof Date && !isNaN(val.getTime())) {
     var tz = (ss && ss.getSpreadsheetTimeZone()) || Session.getScriptTimeZone() || 'Asia/Jakarta';
     return Utilities.formatDate(val, tz, 'HH:mm');
   }
   var raw = String(val || '').trim();
   if (!raw) return '00:00';
+  var rMatch = raw.match(/(?:^|[\sT])(\d{1,2})[:.](\d{2})(?::\d{2})?/);
+  if (rMatch) {
+    var rHh = parseInt(rMatch[1], 10);
+    var rMm = parseInt(rMatch[2], 10);
+    if (rHh >= 0 && rHh <= 23 && rMm >= 0 && rMm <= 59) {
+      return (rHh < 10 ? '0' : '') + rHh + ':' + (rMm < 10 ? '0' : '') + rMm;
+    }
+  }
   return raw.slice(0, 5);
+}
+
+function toPlainTextTime(val, fallback) {
+  var clean = formatCellTime(val, null, val);
+  if (!clean || (fallback && !String(val || '').trim())) {
+    clean = fallback || '00:00';
+  }
+  return "'" + clean;
 }
 
 function sanitizeSheetCell(val) {
@@ -913,12 +940,13 @@ function appendRowsToSheets(ss, rows, actorUsername) {
     } else if (tipe === 'issue' || tipe === 'gangguan') {
       var safeIsApp = sanitizeSheetCell(String(r.aplikasi || '').toUpperCase());
       var safeIsRoot = sanitizeSheetCell(r.rootCause || '');
+      var plainJamMulai = toPlainTextTime(r.jamMulai, '00:00');
       isSheet.appendRow([
         recId,
         'issue',
         r.tanggal || '',
         safeIsApp,
-        r.jamMulai || '00:00',
+        plainJamMulai,
         parseInt(r.downtime, 10) || 0,
         safeIsRoot,
         nowIso,
@@ -929,7 +957,7 @@ function appendRowsToSheets(ss, rows, actorUsername) {
         'issue',
         r.tanggal || '',
         safeIsApp,
-        r.jamMulai || '00:00',
+        plainJamMulai,
         parseInt(r.downtime, 10) || 0,
         '',
         '',
@@ -943,7 +971,7 @@ function appendRowsToSheets(ss, rows, actorUsername) {
         recId,
         'pansol',
         r.tanggal || '',
-        serverJamUpload,
+        "'" + serverJamUpload,
         sanitizeSheetCell(String(r.creator || '').toUpperCase()),
         sanitizeSheetCell(r.judul || ''),
         sanitizeSheetCell(r.pdfFileName || 'dokumen.pdf'),
@@ -1297,7 +1325,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
             'issue',
             rec.tanggal || '',
             sanitizeSheetCell(String(rec.aplikasi || '').toUpperCase()),
-            rec.jamMulai || '00:00',
+            toPlainTextTime(rec.jamMulai, '00:00'),
             parseInt(rec.downtime, 10) || 0,
             sanitizeSheetCell(rec.rootCause || ''),
             gRow[7] || nowIso,
@@ -1333,7 +1361,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
             'issue',
             rec.tanggal || '',
             sanitizeSheetCell(String(rec.aplikasi || '').toUpperCase()),
-            rec.jamMulai || '00:00',
+            toPlainTextTime(rec.jamMulai, '00:00'),
             parseInt(rec.downtime, 10) || 0,
             '',
             '',
@@ -1674,7 +1702,9 @@ function readAllDashboardData(ss) {
 
   var isSheet = ss.getSheetByName(TAB_ISSUE);
   if (isSheet && isSheet.getLastRow() > 1) {
-    var isRows = isSheet.getDataRange().getValues();
+    var isRange = isSheet.getDataRange();
+    var isRows = isRange.getValues();
+    var isDisp = isRange.getDisplayValues();
     for (var k = 1; k < isRows.length; k++) {
       var g = isRows[k];
       if (!g[2] && !g[3]) continue;
@@ -1682,7 +1712,7 @@ function readAllDashboardData(ss) {
         id: String(g[0] || ('is-' + k)),
         tanggal: formatCellDate(g[2]),
         aplikasi: String(g[3] || '').toUpperCase(),
-        jamMulai: String(g[4] || '00:00'),
+        jamMulai: formatCellTime(g[4], ss, isDisp[k] ? isDisp[k][4] : ''),
         downtime: parseInt(g[5], 10) || 0,
         rootCause: String(g[6] || '')
       });
@@ -1691,14 +1721,16 @@ function readAllDashboardData(ss) {
 
   var paSheet = ss.getSheetByName(TAB_PANSOL);
   if (paSheet && paSheet.getLastRow() > 1) {
-    var paRows = paSheet.getDataRange().getValues();
+    var paRange = paSheet.getDataRange();
+    var paRows = paRange.getValues();
+    var paDisp = paRange.getDisplayValues();
     for (var p = 1; p < paRows.length; p++) {
       var pr = paRows[p];
       if (!pr[2] && !pr[5]) continue;
       pansol.push({
         id: String(pr[0] || ('pa-' + p)),
         tanggal: formatCellDate(pr[2]),
-        jamUpload: formatCellTime(pr[3], ss),
+        jamUpload: formatCellTime(pr[3], ss, paDisp[p] ? paDisp[p][3] : ''),
         creator: String(pr[4] || '').toUpperCase(),
         judul: String(pr[5] || ''),
         pdfFileName: String(pr[6] || 'dokumen.pdf'),
@@ -1711,7 +1743,9 @@ function readAllDashboardData(ss) {
   if (overtime.length === 0 && briefing.length === 0 && issues.length === 0) {
     var mainSheet = ss.getSheets()[0];
     if (mainSheet && mainSheet.getLastRow() > 1) {
-      var mRows = mainSheet.getDataRange().getValues();
+      var mRange = mainSheet.getDataRange();
+      var mRows = mRange.getValues();
+      var mDisp = mRange.getDisplayValues();
       for (var m = 1; m < mRows.length; m++) {
         var mr = mRows[m];
         var tipe = String(mr[0] || '').trim().toLowerCase();
@@ -1740,7 +1774,7 @@ function readAllDashboardData(ss) {
             id: String(mr[8] || ('is-m-' + m)),
             tanggal: formatCellDate(mr[1]),
             aplikasi: String(mr[2] || '').toUpperCase(),
-            jamMulai: String(mr[3] || '00:00'),
+            jamMulai: formatCellTime(mr[3], ss, mDisp[m] ? mDisp[m][3] : ''),
             downtime: parseInt(mr[4], 10) || 0,
             rootCause: String(mr[7] || '')
           });
@@ -1756,7 +1790,9 @@ function readAllDashboardData(ss) {
     var listForMenu = [];
     var cSheet = ss.getSheetByName(menuDef.sheetName);
     if (cSheet && cSheet.getLastRow() > 1) {
-      var cRows = cSheet.getDataRange().getValues();
+      var cRange = cSheet.getDataRange();
+      var cRows = cRange.getValues();
+      var cDisp = cRange.getDisplayValues();
       for (var cr = 1; cr < cRows.length; cr++) {
         var row = cRows[cr];
         if (!row[0] && !row[2]) continue;
@@ -1765,8 +1801,9 @@ function readAllDashboardData(ss) {
           var fld = menuDef.fields[fi];
           var cIdx = Number(fld.colIndex) || (6 + fi);
           var rawCell = cIdx - 1 < row.length ? row[cIdx - 1] : '';
+          var dispCell = cDisp[cr] && cIdx - 1 < cDisp[cr].length ? cDisp[cr][cIdx - 1] : '';
           if (fld.type === 'time' || fld.type === 'auto_time') {
-            valMap[fld.key] = rawCell ? formatCellTime(rawCell, ss) : '';
+            valMap[fld.key] = (rawCell || dispCell) ? formatCellTime(rawCell, ss, dispCell) : '';
           } else {
             valMap[fld.key] = rawCell !== undefined && rawCell !== null ? String(rawCell) : '';
           }
