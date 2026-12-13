@@ -11,7 +11,6 @@ import {
   Plus,
   Printer,
   RefreshCw,
-  Settings,
   Trash2,
   Upload,
   Users,
@@ -454,38 +453,31 @@ export function Header({
                       <ExternalLink className="w-3.5 h-3.5 text-[#2563EB]" />
                       Buka Database Spreadsheet
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenConfigModal();
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
+                    >
+                      <Database className="w-3.5 h-3.5 text-[#2563EB]" />
+                      Database &amp; Apps Script
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        window.print();
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-slate-500" />
+                      Cetak Laporan
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
                   </>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenConfigModal();
-                  }}
-                  className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
-                >
-                  {isAdmin ? (
-                    <Database className="w-3.5 h-3.5 text-[#2563EB]" />
-                  ) : (
-                    <Settings className="w-3.5 h-3.5 text-[#2563EB]" />
-                  )}
-                  {isAdmin ? 'Database & Apps Script' : 'Pengaturan Sumber Data'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    window.print();
-                  }}
-                  className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-[#EDF4FE] hover:text-[#1D4ED8] flex items-center gap-2"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-500" />
-                  Cetak Laporan
-                </button>
-
-                <div className="my-1 border-t border-slate-100" />
 
                 <button
                   type="button"

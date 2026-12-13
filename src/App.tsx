@@ -479,7 +479,7 @@ function DashboardShell() {
         onClose={() => setInputModalOpen(false)}
       />
       <ConfigModal
-        open={configModalOpen}
+        open={configModalOpen && isAdmin}
         onClose={() => setConfigModalOpen(false)}
       />
       <BriefingPreviewModal
