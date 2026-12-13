@@ -87,25 +87,13 @@ export function PeriodCalendarPicker() {
     return { activeMonths: months, activeDates: dates };
   }, [dataset]);
 
-  const periodOptions = ['ALL', ...availablePeriods];
-  const currentPeriodIdx = Math.max(0, periodOptions.indexOf(selectedPeriod));
-
-  const goPrevPeriod = () => {
-    if (currentPeriodIdx < periodOptions.length - 1) {
-      setSelectedPeriod(periodOptions[currentPeriodIdx + 1]);
-    }
-  };
-
-  const goNextPeriod = () => {
-    if (currentPeriodIdx > 0) {
-      setSelectedPeriod(periodOptions[currentPeriodIdx - 1]);
-    }
-  };
-
   const pillLabel = useMemo(() => {
     if (selectedDate) {
       const dt = parseFlexibleDate(selectedDate);
       if (dt) return `${formatDateKey(dt)} ${dt.getFullYear()}`;
+    }
+    if (!selectedPeriod || selectedPeriod === 'ALL') {
+      return 'Semua periode';
     }
     return formatPeriodLabel(selectedPeriod);
   }, [selectedDate, selectedPeriod]);
@@ -161,43 +149,32 @@ export function PeriodCalendarPicker() {
 
   return (
     <div className="relative" ref={containerRef}>
-      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm">
-        <button
-          type="button"
-          aria-label="Periode sebelumnya"
-          onClick={goPrevPeriod}
-          disabled={currentPeriodIdx >= periodOptions.length - 1}
-          className="w-6 h-6 rounded-full flex items-center justify-center text-white/85 hover:bg-white/15 disabled:opacity-30 transition"
-        >
-          <ChevronLeft className="w-3.5 h-3.5" />
-        </button>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label="Pilih bulan atau tanggal kalender"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-2.5 bg-white/[0.08] hover:bg-white/[0.14] border border-white/20 backdrop-blur-sm rounded-2xl pl-1.5 pr-3 py-1 text-left transition"
+      >
+        <span className="w-7 h-7 rounded-[10px] bg-gradient-to-br from-[#60A5FA] via-[#4F8DF7] to-[#3B76F6] shadow-sm flex items-center justify-center shrink-0">
+          <Calendar className="w-3.5 h-3.5 text-white" />
+        </span>
 
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label="Pilih bulan atau tanggal kalender"
-          onClick={() => setOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 bg-white hover:bg-blue-50 text-[#0F1F3D] rounded-full px-3 py-1 shadow-sm text-xs font-bold transition"
-        >
-          <Calendar className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
-          <span className="whitespace-nowrap">{pillLabel}</span>
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-              open ? 'rotate-180' : ''
-            }`}
-          />
-        </button>
+        <span className="flex flex-col leading-none">
+          <span className="text-[9.5px] font-medium text-blue-200/80 leading-none">
+            Periode
+          </span>
+          <span className="text-[11.5px] font-bold text-white leading-tight whitespace-nowrap mt-0.5">
+            {pillLabel}
+          </span>
+        </span>
 
-        <button
-          type="button"
-          aria-label="Periode berikutnya"
-          onClick={goNextPeriod}
-          disabled={currentPeriodIdx <= 0}
-          className="w-6 h-6 rounded-full flex items-center justify-center text-white/85 hover:bg-white/15 disabled:opacity-30 transition"
-        >
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-blue-200/85 ml-1 shrink-0 transition-transform ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
 
       {/* Calendar & Month Popover */}
       {open && (
