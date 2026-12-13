@@ -16,6 +16,7 @@ import type { PansolRecord } from '../types/dashboard';
 import { filterDatasetByPeriod } from '../utils/analytics';
 import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
+import { sanitizeSafeUrl } from '../utils/security';
 import {
   type PageSizeOption,
   paginateItems,
@@ -32,10 +33,10 @@ interface PansolSectionProps {
 export function getPansolDownloadUrl(pdfUrl: string): string {
   if (!pdfUrl) return '';
   const m1 = pdfUrl.match(/\/file\/d\/([^/]+)/);
-  if (m1) return `https://drive.google.com/uc?export=download&id=${m1[1]}`;
+  if (m1) return sanitizeSafeUrl(`https://drive.google.com/uc?export=download&id=${m1[1]}`);
   const m2 = pdfUrl.match(/[?&]id=([^&]+)/);
-  if (m2) return `https://drive.google.com/uc?export=download&id=${m2[1]}`;
-  return pdfUrl;
+  if (m2) return sanitizeSafeUrl(`https://drive.google.com/uc?export=download&id=${m2[1]}`);
+  return sanitizeSafeUrl(pdfUrl);
 }
 
 export function PansolSection({

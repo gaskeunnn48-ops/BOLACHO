@@ -115,12 +115,12 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
     }
 
     const isNew = editingUsername === null;
-    if (isNew && password.length < 6) {
-      showToast('Password minimal 6 karakter untuk user baru.', 'error');
+    if (isNew && password.length < 8) {
+      showToast('Password minimal 8 karakter untuk user baru.', 'error');
       return;
     }
-    if (!isNew && password && password.length < 6) {
-      showToast('Password baru minimal 6 karakter.', 'error');
+    if (!isNew && password && password.length < 8) {
+      showToast('Password baru minimal 8 karakter.', 'error');
       return;
     }
 
@@ -392,7 +392,7 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
                       onChange={(e) => setPassword(e.target.value)}
                       required={editingUsername === null}
                       placeholder={
-                        editingUsername ? 'Kosongkan jika tetap' : 'Min. 6 karakter'
+                        editingUsername ? 'Kosongkan jika tetap' : 'Min. 8 karakter'
                       }
                       className="w-full pl-3 pr-9 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
                     />

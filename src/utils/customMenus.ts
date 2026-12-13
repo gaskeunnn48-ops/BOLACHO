@@ -19,6 +19,7 @@ import type {
 } from '../types/dashboard';
 import { formatDayNameId } from './dates';
 import type { ExcelCellValue } from './excelExport';
+import { sanitizeEmbedPdfUrl, sanitizeSafeUrl } from './security';
 
 export const RESERVED_SHEET_NAMES = [
   'overtime',
@@ -242,32 +243,32 @@ export function extractGoogleDriveFileId(url: string): string {
 
 export function getDriveFilePreviewUrl(url: string): string {
   if (!url) return '';
-  if (url.startsWith('data:')) return url;
+  if (url.startsWith('data:')) return sanitizeSafeUrl(url);
   const id = extractGoogleDriveFileId(url);
   if (id) {
-    return `https://drive.google.com/file/d/${id}/preview`;
+    return sanitizeEmbedPdfUrl(`https://drive.google.com/file/d/${id}/preview`);
   }
-  return url;
+  return sanitizeEmbedPdfUrl(url);
 }
 
 export function getDriveFileDownloadUrl(url: string): string {
   if (!url) return '';
-  if (url.startsWith('data:')) return url;
+  if (url.startsWith('data:')) return sanitizeSafeUrl(url);
   const id = extractGoogleDriveFileId(url);
   if (id) {
-    return `https://drive.google.com/uc?export=download&id=${id}`;
+    return sanitizeSafeUrl(`https://drive.google.com/uc?export=download&id=${id}`);
   }
-  return url;
+  return sanitizeSafeUrl(url);
 }
 
 export function getDriveImageDisplayUrl(url: string): string {
   if (!url) return '';
-  if (url.startsWith('data:')) return url;
+  if (url.startsWith('data:')) return sanitizeSafeUrl(url);
   const id = extractGoogleDriveFileId(url);
   if (id) {
-    return `https://drive.google.com/uc?export=view&id=${id}`;
+    return sanitizeSafeUrl(`https://drive.google.com/uc?export=view&id=${id}`);
   }
-  return url;
+  return sanitizeSafeUrl(url);
 }
 
 export function buildCustomMenuExcelData(

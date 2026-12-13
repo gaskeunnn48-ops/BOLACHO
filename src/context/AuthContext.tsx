@@ -16,9 +16,18 @@ interface AuthContextValue {
   canEdit: boolean;
   canDelete: boolean;
   isAdmin: boolean;
-  loginDemo: (role: UserRole, customUsername?: string) => void;
-  loginLive: (config: AppConfig, username: string, password: string) => Promise<void>;
-  loginLegacyCsv: (role: UserRole, customUsername?: string) => void;
+  loginDemo: (role: UserRole, customUsername?: string, remember?: boolean) => void;
+  loginLive: (
+    config: AppConfig,
+    username: string,
+    password: string,
+    remember?: boolean
+  ) => Promise<void>;
+  loginLegacyCsv: (
+    role: UserRole,
+    customUsername?: string,
+    remember?: boolean
+  ) => void;
   logout: (config?: AppConfig) => Promise<void>;
 }
 
@@ -64,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [session, showToast]);
 
   const createLocalSession = useCallback(
-    (role: UserRole, mode: DataMode, username?: string) => {
+    (role: UserRole, mode: DataMode, username?: string, remember = true) => {
       const now = Date.now();
       const next: AuthSession = {
         username: username || DEMO_NAMES[role],
@@ -74,32 +83,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loginAt: now,
         expiresAt: now + SESSION_TIMEOUT_MS,
       };
-      saveSession(next);
+      saveSession(next, remember);
       setSession(next);
     },
     []
   );
 
   const loginDemo = useCallback(
-    (role: UserRole, customUsername?: string) => {
+    (role: UserRole, customUsername?: string, remember = true) => {
       const display = customUsername?.trim() || DEMO_NAMES[role];
-      createLocalSession(role, 'demo', display);
+      createLocalSession(role, 'demo', display, remember);
       showToast(`Masuk sebagai ${display}`, 'success');
     },
     [createLocalSession, showToast]
   );
 
   const loginLegacyCsv = useCallback(
-    (role: UserRole, customUsername?: string) => {
+    (role: UserRole, customUsername?: string, remember = true) => {
       const display = customUsername?.trim() || `CHO ${role.toUpperCase()}`;
-      createLocalSession(role, 'live-csv', display);
+      createLocalSession(role, 'live-csv', display, remember);
       showToast(`Masuk sebagai ${display} (Live Sheet)`, 'success');
     },
     [createLocalSession, showToast]
   );
 
   const loginLive = useCallback(
-    async (config: AppConfig, username: string, password: string) => {
+    async (
+      config: AppConfig,
+      username: string,
+      password: string,
+      remember = true
+    ) => {
       const res = await loginLiveApi(config, username, password);
       if (!res.ok || !res.token || !res.user) {
         throw new Error(res.error || 'Login gagal. Periksa kredensial Anda.');
@@ -113,7 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loginAt: res.loginAt || now,
         expiresAt: res.expiresAt || now + SESSION_TIMEOUT_MS,
       };
-      saveSession(next);
+      saveSession(next, remember);
       setSession(next);
       showToast(`Selamat datang, ${next.username} (${next.role.toUpperCase()})`, 'success');
     },

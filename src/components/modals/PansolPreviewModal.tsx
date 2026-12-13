@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PansolRecord } from '../../types/dashboard';
+import { sanitizeEmbedPdfUrl, sanitizeSafeUrl } from '../../utils/security';
 import { getPansolDownloadUrl } from '../PansolSection';
 
 interface PansolPreviewModalProps {
@@ -21,10 +22,10 @@ interface PansolPreviewModalProps {
 function getEmbedPreviewUrl(pdfUrl: string): string {
   if (!pdfUrl) return '';
   const m1 = pdfUrl.match(/\/file\/d\/([^/]+)/);
-  if (m1) return `https://drive.google.com/file/d/${m1[1]}/preview`;
+  if (m1) return sanitizeEmbedPdfUrl(`https://drive.google.com/file/d/${m1[1]}/preview`);
   const m2 = pdfUrl.match(/[?&]id=([^&]+)/);
-  if (m2) return `https://drive.google.com/file/d/${m2[1]}/preview`;
-  return pdfUrl;
+  if (m2) return sanitizeEmbedPdfUrl(`https://drive.google.com/file/d/${m2[1]}/preview`);
+  return sanitizeEmbedPdfUrl(pdfUrl);
 }
 
 export function PansolPreviewModal({ record, onClose }: PansolPreviewModalProps) {
@@ -64,9 +65,9 @@ export function PansolPreviewModal({ record, onClose }: PansolPreviewModalProps)
     };
   }, [isDataUrl, rawUrl]);
 
-  const embedUrl = isDataUrl ? blobUrl : getEmbedPreviewUrl(rawUrl);
-  const openUrl = isDataUrl ? blobUrl : rawUrl;
-  const downloadUrl = isDataUrl ? blobUrl : getPansolDownloadUrl(rawUrl);
+  const embedUrl = isDataUrl ? sanitizeEmbedPdfUrl(blobUrl) : getEmbedPreviewUrl(rawUrl);
+  const openUrl = isDataUrl ? sanitizeSafeUrl(blobUrl) : sanitizeSafeUrl(rawUrl);
+  const downloadUrl = isDataUrl ? sanitizeSafeUrl(blobUrl) : getPansolDownloadUrl(rawUrl);
 
   useEffect(() => {
     if (record && embedUrl) {

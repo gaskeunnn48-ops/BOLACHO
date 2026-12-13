@@ -51,7 +51,7 @@ export function LoginGateway() {
       }
       setSubmitting(true);
       try {
-        await loginLive(config, username.trim(), password);
+        await loginLive(config, username.trim(), password, rememberMe);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Gagal masuk ke dashboard.');
       } finally {
@@ -63,9 +63,9 @@ export function LoginGateway() {
     const cleanName = username.trim() || 'Admin';
     const inferredRole = inferRoleFromUsername(cleanName);
     if (config.dataMode === 'demo') {
-      loginDemo(inferredRole, cleanName);
+      loginDemo(inferredRole, cleanName, rememberMe);
     } else {
-      loginLegacyCsv(inferredRole, cleanName);
+      loginLegacyCsv(inferredRole, cleanName, rememberMe);
     }
   };
 

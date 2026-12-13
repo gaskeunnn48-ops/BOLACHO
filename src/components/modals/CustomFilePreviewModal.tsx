@@ -14,6 +14,7 @@ import {
   getDriveFilePreviewUrl,
   getDriveImageDisplayUrl,
 } from '../../utils/customMenus';
+import { sanitizeEmbedPdfUrl, sanitizeSafeUrl } from '../../utils/security';
 
 export interface CustomFilePreviewTarget {
   menuName: string;
@@ -72,17 +73,17 @@ export function CustomFilePreviewModal({
 
   const pdfEmbedUrl = isPdf
     ? isDataUrl
-      ? blobUrl
+      ? sanitizeEmbedPdfUrl(blobUrl)
       : getDriveFilePreviewUrl(rawUrl)
     : '';
   const imageSrc = !isPdf
     ? isDataUrl
-      ? rawUrl
+      ? sanitizeSafeUrl(rawUrl)
       : getDriveImageDisplayUrl(rawUrl)
     : '';
-  const openUrl = isPdf && isDataUrl ? blobUrl : rawUrl;
+  const openUrl = isPdf && isDataUrl ? sanitizeSafeUrl(blobUrl) : sanitizeSafeUrl(rawUrl);
   const downloadUrl =
-    isPdf && isDataUrl ? blobUrl : getDriveFileDownloadUrl(rawUrl);
+    isPdf && isDataUrl ? sanitizeSafeUrl(blobUrl) : getDriveFileDownloadUrl(rawUrl);
 
   useEffect(() => {
     if (target && isPdf && pdfEmbedUrl) {

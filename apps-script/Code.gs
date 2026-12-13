@@ -1,14 +1,15 @@
 /**
- * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.4
+ * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.5
  *
  * Fitur keamanan & integrasi:
  * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
- * 2. Autentikasi session token (TTL 4 jam) via CacheService + RBAC ('view' | 'input' | 'admin').
+ * 2. Autentikasi session token (TTL 4 jam) via CacheService + RBAC ('view' | 'input' | 'admin') + brute-force rate-limit.
  * 3. LockService untuk mencegah race condition saat tulis/edit/hapus paralel.
  * 4. Dual-write, Edit, & Hapus sinkron di tab spesifik ('Overtime', 'Briefing', 'Gangguan Sistem', 'Pansol') & 'ALL DATA'.
  * 5. Manajemen akun user (Admin, Inputer, Viewer) terenkripsi melalui ScriptProperties.
  * 6. Upload foto Briefing, PDF Pansol, & file menu dinamis ke Google Drive otomatis.
  * 7. Kelola Menu Dinamis (Custom Modules) tanpa perlu ubah kode frontend atau Apps Script.
+ * 8. Proteksi formula injection saat menulis teks ke Google Sheet.
  *
  * Cara setup awal:
  * 1. Tempel kode ini di Extensions -> Apps Script pada Google Spreadsheet Anda.
@@ -89,10 +90,11 @@ var HEADERS_ALL_DATA = [
 ];
 
 /**
- * Jalankan SEKALI dari Apps Script Editor untuk menginisialisasi salt & hash akun.
- * Setelah selesai, ganti teks password di bawah dengan string kosong agar tidak tersimpan di script.
+ * Jalankan SEKALI dari Apps Script Editor untuk menginisialisasi salt & hash akun admin awal.
+ * Cara aman: isi Script Property INITIAL_ADMIN_PASSWORD (min. 8 karakter) di Project Settings,
+ * atau panggil setupInitialSecurity('PasswordKuatAnda!'). Property tersebut otomatis dihapus setelah selesai.
  */
-function setupInitialSecurity() {
+function setupInitialSecurity(initialAdminPassword) {
   var props = PropertiesService.getScriptProperties();
   var salt = props.getProperty('AUTH_SALT');
   if (!salt) {
@@ -100,7 +102,6 @@ function setupInitialSecurity() {
     props.setProperty('AUTH_SALT', salt);
   }
 
-  // Ganti password awal Administrator di bawah sebelum menjalankan setupInitialSecurity()
   var existingRaw = props.getProperty('AUTH_USERS_JSON');
   var usersMap = {};
   if (existingRaw) {
@@ -113,12 +114,26 @@ function setupInitialSecurity() {
 
   var nowIso = new Date().toISOString();
   var adminKey = 'admin';
-  var initialAdminPassword = 'ChangeMeAdmin!2026';
+  var suppliedPassword = String(
+    initialAdminPassword || props.getProperty('INITIAL_ADMIN_PASSWORD') || ''
+  ).trim();
+
+  if (suppliedPassword.length < 8) {
+    if (usersMap[adminKey] && usersMap[adminKey].hash) {
+      Logger.log(
+        'Akun admin sudah aktif. Untuk mereset password admin awal, set Script Property INITIAL_ADMIN_PASSWORD (min. 8 karakter) lalu jalankan ulang.'
+      );
+      return;
+    }
+    throw new Error(
+      'Set Script Property INITIAL_ADMIN_PASSWORD (min. 8 karakter) di Project Settings atau kirim parameter password ke setupInitialSecurity(password).'
+    );
+  }
 
   usersMap[adminKey] = {
     username: 'admin',
     role: 'admin',
-    hash: hashPassword(initialAdminPassword, salt),
+    hash: hashPassword(suppliedPassword, salt),
     createdAt:
       usersMap[adminKey] && usersMap[adminKey].createdAt
         ? usersMap[adminKey].createdAt
@@ -127,6 +142,7 @@ function setupInitialSecurity() {
   };
 
   props.setProperty('AUTH_USERS_JSON', JSON.stringify(usersMap));
+  props.deleteProperty('INITIAL_ADMIN_PASSWORD');
 
   // Opsional: isi ID folder Google Drive untuk menyimpan foto Briefing
   if (!props.getProperty('BRIEFING_PHOTO_FOLDER_ID')) {
@@ -182,6 +198,9 @@ function generateSessionToken() {
   return uuid + '-' + randomHex;
 }
 
+var LOGIN_MAX_FAILS = 5;
+var LOGIN_LOCKOUT_SECONDS = 900; // 15 menit
+
 function loginUser(username, password) {
   var props = PropertiesService.getScriptProperties();
   var salt = props.getProperty('AUTH_SALT');
@@ -194,17 +213,42 @@ function loginUser(username, password) {
     };
   }
 
-  var usersMap = JSON.parse(usersRaw);
   var key = String(username || '').trim().toLowerCase();
+  if (!key || !password) {
+    return { ok: false, error: 'Username dan password wajib diisi.' };
+  }
+
+  var cache = CacheService.getScriptCache();
+  var failCacheKey = 'login_fail_' + key;
+  var failCount = parseInt(cache.get(failCacheKey) || '0', 10) || 0;
+  if (failCount >= LOGIN_MAX_FAILS) {
+    return {
+      ok: false,
+      error: 'Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.'
+    };
+  }
+
+  var usersMap = JSON.parse(usersRaw);
   var account = usersMap[key];
   if (!account) {
+    cache.put(failCacheKey, String(failCount + 1), LOGIN_LOCKOUT_SECONDS);
     return { ok: false, error: 'Username atau password tidak valid.' };
   }
 
   var computedHash = hashPassword(password, salt);
   if (!constantTimeEquals(computedHash, account.hash)) {
+    var nextFails = failCount + 1;
+    cache.put(failCacheKey, String(nextFails), LOGIN_LOCKOUT_SECONDS);
+    if (nextFails >= LOGIN_MAX_FAILS) {
+      return {
+        ok: false,
+        error: 'Terlalu banyak percobaan login gagal. Akun dikunci sementara 15 menit.'
+      };
+    }
     return { ok: false, error: 'Username atau password tidak valid.' };
   }
+
+  cache.remove(failCacheKey);
 
   var token = generateSessionToken();
   var now = new Date().getTime();
@@ -216,7 +260,7 @@ function loginUser(username, password) {
     expiresAt: expiresAt
   };
 
-  CacheService.getScriptCache().put('sess_' + token, JSON.stringify(sessionObj), SESSION_TTL_SECONDS);
+  cache.put('sess_' + token, JSON.stringify(sessionObj), SESSION_TTL_SECONDS);
 
   return {
     ok: true,
@@ -341,12 +385,12 @@ function upsertUserAction(payload) {
     return { ok: false, error: 'Username "' + rawUsername + '" sudah terdaftar.' };
   }
 
-  if (!existing && password.length < 6) {
-    return { ok: false, error: 'Password minimal 6 karakter untuk akun baru.' };
+  if (!existing && password.length < 8) {
+    return { ok: false, error: 'Password minimal 8 karakter untuk akun baru.' };
   }
 
-  if (existing && password && password.length < 6) {
-    return { ok: false, error: 'Password baru minimal 6 karakter.' };
+  if (existing && password && password.length < 8) {
+    return { ok: false, error: 'Password baru minimal 8 karakter.' };
   }
 
   if (existing && existing.role === 'admin' && role !== 'admin' && countAdmins(usersMap) <= 1) {
@@ -439,21 +483,10 @@ function doGet(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
     if (action === 'status' || action === 'summary') {
-      var otSheet = ss.getSheetByName(TAB_OVERTIME);
-      var brSheet = ss.getSheetByName(TAB_BRIEFING);
-      var isSheet = ss.getSheetByName(TAB_ISSUE);
-      var paSheet = ss.getSheetByName(TAB_PANSOL);
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.4',
-        spreadsheet: ss.getName(),
-        tabs: {
-          overtime: otSheet ? Math.max(0, otSheet.getLastRow() - 1) : 0,
-          briefing: brSheet ? Math.max(0, brSheet.getLastRow() - 1) : 0,
-          issue: isSheet ? Math.max(0, isSheet.getLastRow() - 1) : 0,
-          pansol: paSheet ? Math.max(0, paSheet.getLastRow() - 1) : 0
-        },
+        version: '2.5',
         timestamp: new Date().toISOString()
       });
     }
@@ -780,6 +813,27 @@ function formatCellTime(val, ss) {
   return raw.slice(0, 5);
 }
 
+function sanitizeSheetCell(val) {
+  var str = String(val === undefined || val === null ? '' : val);
+  var trimmedStart = str.replace(/^ +/, '');
+  if (!trimmedStart) return str;
+  if (/^-?\d+(\.\d+)?$/.test(trimmedStart.trim())) {
+    return str;
+  }
+  var firstChar = trimmedStart.charAt(0);
+  if (
+    firstChar === '=' ||
+    firstChar === '+' ||
+    firstChar === '-' ||
+    firstChar === '@' ||
+    firstChar === '\t' ||
+    firstChar === '\r'
+  ) {
+    return "'" + str;
+  }
+  return str;
+}
+
 function appendRowsToSheets(ss, rows, actorUsername) {
   var mainSheet = ensureMainSheet(ss);
   var otSheet = getOrCreateSheet(ss, TAB_OVERTIME, HEADERS_OVERTIME);
@@ -798,16 +852,19 @@ function appendRowsToSheets(ss, rows, actorUsername) {
     var recId = String(r.id || Utilities.getUuid().slice(0, 12));
 
     if (tipe === 'overtime') {
+      var safeOtNama = sanitizeSheetCell(String(r.nama || '').toUpperCase());
+      var safeOtReasonCat = sanitizeSheetCell(r.reasonCategory || 'Lain Lain');
+      var safeOtReasonDetail = sanitizeSheetCell(r.reasonDetail || '');
       otSheet.appendRow([
         recId,
         'overtime',
         r.tanggal || '',
-        String(r.nama || '').toUpperCase(),
+        safeOtNama,
         String(r.shiftCode || 'REG').toUpperCase(),
         r.shiftTime || '',
         Number(r.durasi) || 0,
-        r.reasonCategory || 'Lain Lain',
-        r.reasonDetail || '',
+        safeOtReasonCat,
+        safeOtReasonDetail,
         nowIso,
         actorUsername || ''
       ]);
@@ -815,24 +872,27 @@ function appendRowsToSheets(ss, rows, actorUsername) {
       mainSheet.appendRow([
         'overtime',
         r.tanggal || '',
-        String(r.nama || '').toUpperCase(),
+        safeOtNama,
         String(r.shiftCode || 'REG').toUpperCase(),
         r.shiftTime || '',
         Number(r.durasi) || 0,
-        r.reasonCategory || 'Lain Lain',
-        r.reasonDetail || '',
+        safeOtReasonCat,
+        safeOtReasonDetail,
         recId
       ]);
       count++;
     } else if (tipe === 'briefing') {
       var fotoUrl = saveBriefingPhoto(r, recId);
+      var safeBrKat = sanitizeSheetCell(r.kategori || 'Lain Lain');
+      var safeBrMateri = sanitizeSheetCell(r.materi || '');
+      var safeBrPic = sanitizeSheetCell(String(r.pic || '').toUpperCase());
       brSheet.appendRow([
         recId,
         'briefing',
         r.tanggal || '',
-        r.kategori || 'Lain Lain',
-        r.materi || '',
-        String(r.pic || '').toUpperCase(),
+        safeBrKat,
+        safeBrMateri,
+        safeBrPic,
         fotoUrl,
         nowIso,
         actorUsername || ''
@@ -841,9 +901,9 @@ function appendRowsToSheets(ss, rows, actorUsername) {
       mainSheet.appendRow([
         'briefing',
         r.tanggal || '',
-        r.kategori || 'Lain Lain',
-        r.materi || '',
-        String(r.pic || '').toUpperCase(),
+        safeBrKat,
+        safeBrMateri,
+        safeBrPic,
         '',
         '',
         '',
@@ -851,14 +911,16 @@ function appendRowsToSheets(ss, rows, actorUsername) {
       ]);
       count++;
     } else if (tipe === 'issue' || tipe === 'gangguan') {
+      var safeIsApp = sanitizeSheetCell(String(r.aplikasi || '').toUpperCase());
+      var safeIsRoot = sanitizeSheetCell(r.rootCause || '');
       isSheet.appendRow([
         recId,
         'issue',
         r.tanggal || '',
-        String(r.aplikasi || '').toUpperCase(),
+        safeIsApp,
         r.jamMulai || '00:00',
         parseInt(r.downtime, 10) || 0,
-        r.rootCause || '',
+        safeIsRoot,
         nowIso,
         actorUsername || ''
       ]);
@@ -866,12 +928,12 @@ function appendRowsToSheets(ss, rows, actorUsername) {
       mainSheet.appendRow([
         'issue',
         r.tanggal || '',
-        String(r.aplikasi || '').toUpperCase(),
+        safeIsApp,
         r.jamMulai || '00:00',
         parseInt(r.downtime, 10) || 0,
         '',
         '',
-        r.rootCause || '',
+        safeIsRoot,
         recId
       ]);
       count++;
@@ -882,9 +944,9 @@ function appendRowsToSheets(ss, rows, actorUsername) {
         'pansol',
         r.tanggal || '',
         serverJamUpload,
-        String(r.creator || '').toUpperCase(),
-        r.judul || '',
-        r.pdfFileName || 'dokumen.pdf',
+        sanitizeSheetCell(String(r.creator || '').toUpperCase()),
+        sanitizeSheetCell(r.judul || ''),
+        sanitizeSheetCell(r.pdfFileName || 'dokumen.pdf'),
         pdfUrl,
         nowIso,
         actorUsername || ''
@@ -921,8 +983,10 @@ function appendRowsToSheets(ss, rows, actorUsername) {
               rowArr[cIdx - 1] = serverJamUpload;
             } else if ((fld.type === 'pdf' || fld.type === 'image') && filesObj[fld.key] && filesObj[fld.key].base64) {
               rowArr[cIdx - 1] = saveCustomFieldFile(filesObj[fld.key], targetMenu.id, recId, fld.key, fld.type);
-            } else {
+            } else if (fld.type === 'number' || fld.type === 'time') {
               rowArr[cIdx - 1] = valsObj[fld.key] !== undefined && valsObj[fld.key] !== null ? String(valsObj[fld.key]) : '';
+            } else {
+              rowArr[cIdx - 1] = sanitizeSheetCell(valsObj[fld.key] !== undefined && valsObj[fld.key] !== null ? String(valsObj[fld.key]) : '');
             }
           }
           cSheet.appendRow(rowArr);
@@ -1059,12 +1123,12 @@ function updateRecordInSheets(ss, payload, actorUsername) {
             recId,
             'overtime',
             rec.tanggal || '',
-            String(rec.nama || '').toUpperCase(),
+            sanitizeSheetCell(String(rec.nama || '').toUpperCase()),
             String(rec.shiftCode || 'REG').toUpperCase(),
             rec.shiftTime || '',
             Number(rec.durasi) || 0,
-            rec.reasonCategory || 'Lain Lain',
-            rec.reasonDetail || '',
+            sanitizeSheetCell(rec.reasonCategory || 'Lain Lain'),
+            sanitizeSheetCell(rec.reasonDetail || ''),
             row[9] || nowIso,
             actorUsername || row[10] || ''
           ]]);
@@ -1100,12 +1164,12 @@ function updateRecordInSheets(ss, payload, actorUsername) {
           mainOtSheet.getRange(m + 1, 1, 1, 9).setValues([[
             'overtime',
             rec.tanggal || '',
-            String(rec.nama || '').toUpperCase(),
+            sanitizeSheetCell(String(rec.nama || '').toUpperCase()),
             String(rec.shiftCode || 'REG').toUpperCase(),
             rec.shiftTime || '',
             Number(rec.durasi) || 0,
-            rec.reasonCategory || 'Lain Lain',
-            rec.reasonDetail || '',
+            sanitizeSheetCell(rec.reasonCategory || 'Lain Lain'),
+            sanitizeSheetCell(rec.reasonDetail || ''),
             recId
           ]]);
           updated++;
@@ -1154,9 +1218,9 @@ function updateRecordInSheets(ss, payload, actorUsername) {
             brRecId,
             'briefing',
             rec.tanggal || '',
-            rec.kategori || 'Lain Lain',
-            rec.materi || '',
-            String(rec.pic || '').toUpperCase(),
+            sanitizeSheetCell(rec.kategori || 'Lain Lain'),
+            sanitizeSheetCell(rec.materi || ''),
+            sanitizeSheetCell(String(rec.pic || '').toUpperCase()),
             finalFotoUrl,
             bRow[7] || nowIso,
             actorUsername || bRow[8] || ''
@@ -1192,9 +1256,9 @@ function updateRecordInSheets(ss, payload, actorUsername) {
           mainBrSheet.getRange(mb + 1, 1, 1, 9).setValues([[
             'briefing',
             rec.tanggal || '',
-            rec.kategori || 'Lain Lain',
-            rec.materi || '',
-            String(rec.pic || '').toUpperCase(),
+            sanitizeSheetCell(rec.kategori || 'Lain Lain'),
+            sanitizeSheetCell(rec.materi || ''),
+            sanitizeSheetCell(String(rec.pic || '').toUpperCase()),
             '',
             '',
             '',
@@ -1232,10 +1296,10 @@ function updateRecordInSheets(ss, payload, actorUsername) {
             isRecId,
             'issue',
             rec.tanggal || '',
-            String(rec.aplikasi || '').toUpperCase(),
+            sanitizeSheetCell(String(rec.aplikasi || '').toUpperCase()),
             rec.jamMulai || '00:00',
             parseInt(rec.downtime, 10) || 0,
-            rec.rootCause || '',
+            sanitizeSheetCell(rec.rootCause || ''),
             gRow[7] || nowIso,
             actorUsername || gRow[8] || ''
           ]]);
@@ -1268,12 +1332,12 @@ function updateRecordInSheets(ss, payload, actorUsername) {
           mainIsSheet.getRange(mi + 1, 1, 1, 9).setValues([[
             'issue',
             rec.tanggal || '',
-            String(rec.aplikasi || '').toUpperCase(),
+            sanitizeSheetCell(String(rec.aplikasi || '').toUpperCase()),
             rec.jamMulai || '00:00',
             parseInt(rec.downtime, 10) || 0,
             '',
             '',
-            rec.rootCause || '',
+            sanitizeSheetCell(rec.rootCause || ''),
             isRecId
           ]]);
           updated++;
@@ -1315,9 +1379,9 @@ function updateRecordInSheets(ss, payload, actorUsername) {
             'pansol',
             rec.tanggal || '',
             lockedJam,
-            String(rec.creator || '').toUpperCase(),
-            rec.judul || '',
-            nextFileName,
+            sanitizeSheetCell(String(rec.creator || '').toUpperCase()),
+            sanitizeSheetCell(rec.judul || ''),
+            sanitizeSheetCell(nextFileName),
             nextPdfUrl,
             pRow[8] || nowIso,
             actorUsername || pRow[9] || ''
@@ -1367,7 +1431,11 @@ function updateRecordInSheets(ss, payload, actorUsername) {
           } else if ((cfDef.type === 'pdf' || cfDef.type === 'image') && cmRecFiles[cfDef.key] && cmRecFiles[cfDef.key].base64) {
             nextRow[cfIdx - 1] = saveCustomFieldFile(cmRecFiles[cfDef.key], cmMenu.id, cId, cfDef.key, cfDef.type);
           } else if (cmRecVals[cfDef.key] !== undefined) {
-            nextRow[cfIdx - 1] = String(cmRecVals[cfDef.key]);
+            if (cfDef.type === 'number' || cfDef.type === 'time') {
+              nextRow[cfIdx - 1] = String(cmRecVals[cfDef.key]);
+            } else {
+              nextRow[cfIdx - 1] = sanitizeSheetCell(String(cmRecVals[cfDef.key]));
+            }
           }
         }
         cmSheet.getRange(cr + 1, 1, 1, nextRow.length).setValues([nextRow]);

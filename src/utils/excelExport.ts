@@ -1,3 +1,5 @@
+import { sanitizeSpreadsheetFormulaCell } from './security';
+
 export type ExcelCellValue = string | number | boolean | null | undefined;
 
 const CRC_TABLE = (() => {
@@ -85,7 +87,11 @@ function buildWorksheetXml(
           if (!isHeader && typeof val === 'number' && Number.isFinite(val)) {
             return `<c r="${ref}" s="${styleIdx}"><v>${val}</v></c>`;
           }
-          const text = escapeXml(String(val ?? ''));
+          const rawCellText = String(val ?? '');
+          const safeCellText = isHeader
+            ? rawCellText
+            : sanitizeSpreadsheetFormulaCell(rawCellText);
+          const text = escapeXml(safeCellText);
           return `<c r="${ref}" t="inlineStr" s="${styleIdx}"><is><t xml:space="preserve">${text}</t></is></c>`;
         })
         .join('');

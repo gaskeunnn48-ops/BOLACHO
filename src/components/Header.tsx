@@ -18,6 +18,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
 import { resizeImageFileToDataUrl } from '../utils/imageResize';
+import { sanitizeSafeUrl } from '../utils/security';
 import { BolaLogo } from './BolaLogo';
 import { PeriodCalendarPicker } from './PeriodCalendarPicker';
 
@@ -81,12 +82,16 @@ export function Header({
       showToast('Hanya Administrator yang dapat membuka database spreadsheet.', 'error');
       return;
     }
-    if (!config.spreadsheetUrl) {
-      showToast('URL Spreadsheet belum diisi. Silakan atur di menu Database.', 'info');
+    const safeSheetUrl = sanitizeSafeUrl(config.spreadsheetUrl, {
+      allowBlob: false,
+      allowDataMedia: false,
+    });
+    if (!safeSheetUrl) {
+      showToast('URL Spreadsheet tidak valid atau belum diisi (harus https://).', 'info');
       onOpenConfigModal();
       return;
     }
-    window.open(config.spreadsheetUrl, '_blank', 'noopener,noreferrer');
+    window.open(safeSheetUrl, '_blank', 'noopener,noreferrer');
   };
 
   const roleDisplayName = session?.role ? ROLE_LABELS[session.role] : 'Viewer';

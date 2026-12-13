@@ -1,6 +1,7 @@
 import { Calendar, Image as ImageIcon, User, X } from 'lucide-react';
 import type { BriefingRecord } from '../../types/dashboard';
 import { formatDayNameId } from '../../utils/dates';
+import { sanitizeSafeUrl } from '../../utils/security';
 
 interface BriefingPreviewModalProps {
   record: BriefingRecord | null;
@@ -56,7 +57,7 @@ export function BriefingPreviewModal({
             </p>
           </div>
 
-          {record.fotoUrl ? (
+          {record.fotoUrl && sanitizeSafeUrl(record.fotoUrl) ? (
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#1D4ED8]">
                 <ImageIcon className="w-3 h-3" />
@@ -64,7 +65,7 @@ export function BriefingPreviewModal({
               </div>
               <div className="rounded-xl overflow-hidden border border-[#DCE6F5] bg-[#EDF4FE] p-2">
                 <img
-                  src={record.fotoUrl}
+                  src={sanitizeSafeUrl(record.fotoUrl)}
                   alt={`Foto Briefing ${record.fullDate}`}
                   className="w-full max-h-72 object-contain mx-auto rounded-lg"
                 />

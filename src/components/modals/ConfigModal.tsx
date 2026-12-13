@@ -1,18 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Check,
-  Code2,
-  Copy,
   Database,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Wifi,
   X,
 } from 'lucide-react';
-import appsScriptCodeRaw from '../../../apps-script/Code.gs?raw';
 import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
-import { useToast } from '../../context/ToastContext';
 import { testConnectionApi } from '../../services/api';
 import type { DataMode } from '../../types/dashboard';
 
@@ -31,16 +27,12 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
     retryPendingQueue,
     resetDemoData,
   } = useDashboard();
-  const { showToast } = useToast();
-
   const [dataMode, setDataMode] = useState<DataMode>(config.dataMode);
   const [webhookUrl, setWebhookUrl] = useState(config.webhookUrl);
   const [csvUrl, setCsvUrl] = useState(config.csvUrl);
   const [spreadsheetUrl, setSpreadsheetUrl] = useState(config.spreadsheetUrl);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string>('');
-  const [showScript, setShowScript] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -82,12 +74,15 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
         spreadsheetUrl: spreadsheetUrl.trim(),
       });
       if (res.ok) {
+        const hasCounts = Boolean(res.tabs);
         setTestResult(
-          `Terhubung ke "${res.spreadsheet || 'Google Sheet'}" (OT: ${
-            res.tabs?.overtime ?? 0
-          }, Briefing: ${res.tabs?.briefing ?? 0}, Issue: ${
-            res.tabs?.issue ?? 0
-          })`
+          hasCounts
+            ? `Terhubung ke "${res.spreadsheet || 'Google Sheet'}" (OT: ${
+                res.tabs?.overtime ?? 0
+              }, Briefing: ${res.tabs?.briefing ?? 0}, Issue: ${
+                res.tabs?.issue ?? 0
+              })`
+            : `Server Apps Script aktif${res.version ? ` (v${res.version})` : ''}.`
         );
       } else {
         setTestResult(`Gagal: ${res.error || 'Respons tidak valid'}`);
@@ -98,17 +93,6 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
       );
     } finally {
       setTesting(false);
-    }
-  };
-
-  const handleCopyScript = async () => {
-    try {
-      await navigator.clipboard.writeText(appsScriptCodeRaw);
-      setCopied(true);
-      showToast('Kode Apps Script v2.0 berhasil disalin.', 'success');
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      showToast('Gagal menyalin ke clipboard.', 'error');
     }
   };
 
@@ -283,44 +267,14 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
             </div>
           )}
 
-          <div className="border border-[#DCE6F5] rounded-xl overflow-hidden">
-            <div className="px-3.5 py-2.5 bg-[#EDF4FE] flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setShowScript((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0F1F3D]"
-              >
-                <Code2 className="w-3.5 h-3.5 text-[#1D4ED8]" />
-                <span>
-                  {showScript ? 'Sembunyikan' : 'Lihat'} kode backend Google Apps
-                  Script (<code>apps-script/Code.gs</code>)
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleCopyScript()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F2C6B] hover:bg-[#1D4ED8] text-white text-[10px] font-bold transition"
-              >
-                {copied ? (
-                  <>
-                    <Check className="w-3 h-3 text-emerald-300" />
-                    Tersalin
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3" />
-                    Salin kode
-                  </>
-                )}
-              </button>
-            </div>
-
-            {showScript && (
-              <pre className="p-3.5 bg-[#091836] text-blue-100 text-[10px] font-mono max-h-56 overflow-auto custom-scrollbar">
-                {appsScriptCodeRaw}
-              </pre>
-            )}
+          <div className="border border-[#DCE6F5] rounded-xl bg-[#F8FBFF] px-3.5 py-2.5 flex items-start gap-2 text-[11px] text-slate-600">
+            <ShieldCheck className="w-4 h-4 text-[#1D4ED8] shrink-0 mt-0.5" />
+            <span>
+              Kode backend <code>apps-script/Code.gs</code> tidak disematkan di
+              bundle browser publik demi keamanan. Administrator dapat melihat
+              atau memperbaruinya melalui menu{' '}
+              <strong>Administrator → Push Commit GitHub</strong>.
+            </span>
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">

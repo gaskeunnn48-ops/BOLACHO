@@ -109,26 +109,40 @@ export function saveConfigToStorage(config: AppConfig): void {
 
 export function loadSession(): AuthSession | null {
   try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const session = JSON.parse(raw) as AuthSession;
-    if (!session || !session.role || !session.expiresAt) return null;
-    if (Date.now() > session.expiresAt) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-      return null;
+    const storages: Array<{ store: Storage }> = [
+      { store: sessionStorage },
+      { store: localStorage },
+    ];
+    for (const { store } of storages) {
+      const raw = store.getItem(SESSION_STORAGE_KEY);
+      if (!raw) continue;
+      const session = JSON.parse(raw) as AuthSession;
+      if (!session || !session.role || !session.expiresAt) {
+        store.removeItem(SESSION_STORAGE_KEY);
+        continue;
+      }
+      if (Date.now() > session.expiresAt) {
+        store.removeItem(SESSION_STORAGE_KEY);
+        continue;
+      }
+      return session;
     }
-    return session;
+    return null;
   } catch {
     return null;
   }
 }
 
-export function saveSession(session: AuthSession | null): void {
+export function saveSession(
+  session: AuthSession | null,
+  remember = true
+): void {
   try {
-    if (!session) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-    } else {
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    if (session) {
+      const target = remember ? localStorage : sessionStorage;
+      target.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
     }
   } catch {
     // Ignore quota errors
