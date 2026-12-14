@@ -308,9 +308,15 @@ export function PansolSection({
                           >
                             {item.judul}
                           </span>
-                          {isExpired && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-extrabold uppercase tracking-wide">
+                          {isExpired ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-rose-700 text-[9px] font-extrabold uppercase tracking-wide">
+                              <AlertTriangle className="w-2.5 h-2.5" />
                               Expired
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-extrabold uppercase tracking-wide">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              Aktif
                             </span>
                           )}
                           {!isExpired && isReplacement && (
@@ -485,10 +491,15 @@ export function PansolSection({
                             >
                               {item.judul}
                             </span>
-                            {isExpired && (
+                            {isExpired ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-rose-700 text-[9.5px] font-extrabold uppercase">
                                 <AlertTriangle className="w-2.5 h-2.5" />
                                 Expired
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9.5px] font-extrabold uppercase">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                Aktif
                               </span>
                             )}
                             {!isExpired && replacedTitles.length > 0 && (
