@@ -1,6 +1,7 @@
 import type {
   AppConfig,
   AuthSession,
+  ChoUnit,
   DashboardDataset,
   DataMode,
   PendingQueueItem,
@@ -13,6 +14,7 @@ export const CONFIG_STORAGE_KEY = 'cho_config_v5';
 export const DEMO_DATA_STORAGE_KEY = 'cho_demo_data_v2';
 export const PENDING_QUEUE_STORAGE_KEY = 'cho_pending_queue_v2';
 export const CUSTOM_LOGO_STORAGE_KEY = 'cho_custom_logo_v2';
+export const UNIT_STORAGE_KEY = 'cho_active_unit_v1';
 
 export const SESSION_TIMEOUT_MS = 4 * 60 * 60 * 1000; // 4 hours
 
@@ -181,38 +183,82 @@ function rehydrateDates(raw: DashboardDataset): DashboardDataset {
   };
 }
 
-export function loadDemoDataset(): DashboardDataset {
+function getUnitDemoKey(unit: ChoUnit = 'fixed'): string {
+  return unit === 'mobile' ? `${DEMO_DATA_STORAGE_KEY}_mobile` : DEMO_DATA_STORAGE_KEY;
+}
+
+function getUnitQueueKey(unit: ChoUnit = 'fixed'): string {
+  return unit === 'mobile'
+    ? `${PENDING_QUEUE_STORAGE_KEY}_mobile`
+    : PENDING_QUEUE_STORAGE_KEY;
+}
+
+function createUnitDemoSeed(unit: ChoUnit = 'fixed'): DashboardDataset {
+  if (unit === 'mobile') {
+    return {
+      overtime: [],
+      briefing: [],
+      issues: [],
+      pansol: [],
+      customMenus: [],
+      customRecords: {},
+    };
+  }
+  return createInitialDemoDataset();
+}
+
+export function loadSelectedUnit(): ChoUnit {
   try {
-    const raw = localStorage.getItem(DEMO_DATA_STORAGE_KEY);
-    if (!raw) {
-      const seed = createInitialDemoDataset();
-      saveDemoDataset(seed);
-      return seed;
-    }
-    const parsed = JSON.parse(raw) as DashboardDataset;
-    return rehydrateDates(parsed);
+    const raw = localStorage.getItem(UNIT_STORAGE_KEY);
+    return raw === 'mobile' ? 'mobile' : 'fixed';
   } catch {
-    return createInitialDemoDataset();
+    return 'fixed';
   }
 }
 
-export function saveDemoDataset(dataset: DashboardDataset): void {
+export function saveSelectedUnit(unit: ChoUnit): void {
   try {
-    localStorage.setItem(DEMO_DATA_STORAGE_KEY, JSON.stringify(dataset));
+    localStorage.setItem(UNIT_STORAGE_KEY, unit);
   } catch {
     // Ignore quota errors
   }
 }
 
-export function resetDemoDataset(): DashboardDataset {
-  const seed = createInitialDemoDataset();
-  saveDemoDataset(seed);
+export function loadDemoDataset(unit: ChoUnit = 'fixed'): DashboardDataset {
+  try {
+    const raw = localStorage.getItem(getUnitDemoKey(unit));
+    if (!raw) {
+      const seed = createUnitDemoSeed(unit);
+      saveDemoDataset(seed, unit);
+      return seed;
+    }
+    const parsed = JSON.parse(raw) as DashboardDataset;
+    return rehydrateDates(parsed);
+  } catch {
+    return createUnitDemoSeed(unit);
+  }
+}
+
+export function saveDemoDataset(
+  dataset: DashboardDataset,
+  unit: ChoUnit = 'fixed'
+): void {
+  try {
+    localStorage.setItem(getUnitDemoKey(unit), JSON.stringify(dataset));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function resetDemoDataset(unit: ChoUnit = 'fixed'): DashboardDataset {
+  const seed = createUnitDemoSeed(unit);
+  saveDemoDataset(seed, unit);
   return seed;
 }
 
-export function loadPendingQueue(): PendingQueueItem[] {
+export function loadPendingQueue(unit: ChoUnit = 'fixed'): PendingQueueItem[] {
   try {
-    const raw = localStorage.getItem(PENDING_QUEUE_STORAGE_KEY);
+    const raw = localStorage.getItem(getUnitQueueKey(unit));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -221,9 +267,12 @@ export function loadPendingQueue(): PendingQueueItem[] {
   }
 }
 
-export function savePendingQueue(items: PendingQueueItem[]): void {
+export function savePendingQueue(
+  items: PendingQueueItem[],
+  unit: ChoUnit = 'fixed'
+): void {
   try {
-    localStorage.setItem(PENDING_QUEUE_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(getUnitQueueKey(unit), JSON.stringify(items));
   } catch {
     // Ignore quota errors
   }

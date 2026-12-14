@@ -20,6 +20,7 @@ import {
 } from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
 import { getInitials, SHIFT_CATALOG } from '../utils/shifts';
+import { UNIT_META } from '../utils/units';
 import { DailyOtChart } from './charts/DailyOtChart';
 import { SelectedPersonPanel } from './SelectedPersonPanel';
 import {
@@ -40,7 +41,7 @@ export function OvertimeSection({
 }: OvertimeSectionProps) {
   const { canEdit, canDelete } = useAuth();
   const showActions = canEdit || canDelete;
-  const { dataset, selectedPeriod, selectedDate, setSelectedDate } =
+  const { activeUnit, dataset, selectedPeriod, selectedDate, setSelectedDate } =
     useDashboard();
   const { showToast } = useToast();
 
@@ -122,9 +123,10 @@ export function OvertimeSection({
   const handleExportExcel = () => {
     if (filteredTableRows.length === 0) return;
     const scopeTag = selectedDate || selectedPeriod || 'ALL';
+    const unitMeta = UNIT_META[activeUnit];
     downloadXlsx(
-      `BOLA_Overtime_${scopeTag}.xlsx`,
-      'Overtime CHO Fixed',
+      `BOLA_${unitMeta.filePrefix}_Overtime_${scopeTag}.xlsx`,
+      `Overtime ${unitMeta.shortLabel}`,
       [
         'Tanggal',
         'Hari',

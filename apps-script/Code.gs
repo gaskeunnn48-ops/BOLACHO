@@ -1,14 +1,14 @@
 /**
- * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.6
+ * Operational Dashboard CHO FIXED & MOBILE — Google Apps Script Backend v2.7
  *
  * Fitur keamanan & integrasi:
  * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
- * 2. Autentikasi session token (TTL 4 jam) via CacheService + RBAC ('view' | 'input' | 'admin') + brute-force rate-limit.
+ * 2. Autentikasi session token (TTL 4 jam) via CacheService + RBAC ('view' | 'input' | 'admin') + Unit Access ('both' | 'fixed' | 'mobile') + brute-force rate-limit.
  * 3. LockService untuk mencegah race condition saat tulis/edit/hapus paralel.
- * 4. Dual-write, Edit, & Hapus sinkron di tab spesifik ('Overtime', 'Briefing', 'Gangguan Sistem', 'Pansol') & 'ALL DATA'.
- * 5. Manajemen akun user (Admin, Inputer, Viewer) terenkripsi melalui ScriptProperties.
- * 6. Upload foto Briefing, PDF Pansol, & file menu dinamis ke Google Drive otomatis.
- * 7. Kelola Menu Dinamis (Custom Modules) tanpa perlu ubah kode frontend atau Apps Script.
+ * 4. Multi-Unit terisolasi dalam 1 Spreadsheet: tab CHO Fixed ('Overtime', 'Briefing', 'Gangguan Sistem', 'Pansol', 'ALL DATA') & CHO Mobile ('Overtime Mobile', 'Briefing Mobile', 'Gangguan Sistem Mobile', 'Pansol Mobile', 'ALL DATA Mobile').
+ * 5. Manajemen akun user (Admin, Inputer, Viewer) + hak akses unit melalui ScriptProperties.
+ * 6. Upload foto Briefing, PDF Pansol, & file menu dinamis ke Google Drive otomatis per unit.
+ * 7. Kelola Menu Dinamis (Custom Modules) terpisah per unit tanpa perlu ubah kode.
  * 8. Proteksi formula injection saat menulis teks ke Google Sheet.
  * 9. Status Pansol (Aktif / Expired) & penanda pengganti konten (Inputer & Admin).
  *
@@ -26,6 +26,49 @@ var TAB_BRIEFING = 'Briefing';
 var TAB_ISSUE = 'Gangguan Sistem';
 var TAB_PANSOL = 'Pansol';
 var TAB_ALL_DATA = 'ALL DATA';
+
+function normalizeUnit(rawUnit) {
+  return String(rawUnit || '').trim().toLowerCase() === 'mobile' ? 'mobile' : 'fixed';
+}
+
+function normalizeUnitAccess(rawAccess) {
+  var val = String(rawAccess || '').trim().toLowerCase();
+  if (val === 'fixed') return 'fixed';
+  if (val === 'mobile') return 'mobile';
+  return 'both';
+}
+
+function getUnitTabs(rawUnit) {
+  var unit = normalizeUnit(rawUnit);
+  if (unit === 'mobile') {
+    return {
+      unit: 'mobile',
+      overtime: 'Overtime Mobile',
+      briefing: 'Briefing Mobile',
+      issue: 'Gangguan Sistem Mobile',
+      pansol: 'Pansol Mobile',
+      allData: 'ALL DATA Mobile',
+      customMenusProp: 'CUSTOM_MENUS_MOBILE_JSON',
+      pansolFolderProp: 'PANSOL_PDF_MOBILE_FOLDER_ID',
+      pansolFolderName: 'BOLA - Pansol PDF Mobile',
+      customFolderProp: 'CUSTOM_FILES_MOBILE_FOLDER_ID',
+      customFolderName: 'BOLA - Custom Files Mobile'
+    };
+  }
+  return {
+    unit: 'fixed',
+    overtime: TAB_OVERTIME,
+    briefing: TAB_BRIEFING,
+    issue: TAB_ISSUE,
+    pansol: TAB_PANSOL,
+    allData: TAB_ALL_DATA,
+    customMenusProp: 'CUSTOM_MENUS_JSON',
+    pansolFolderProp: 'PANSOL_PDF_FOLDER_ID',
+    pansolFolderName: 'BOLA - Pansol PDF',
+    customFolderProp: 'CUSTOM_FILES_FOLDER_ID',
+    customFolderName: 'BOLA - Custom Files'
+  };
+}
 
 var HEADERS_PANSOL = [
   'ID',
@@ -205,7 +248,7 @@ function generateSessionToken() {
 var LOGIN_MAX_FAILS = 5;
 var LOGIN_LOCKOUT_SECONDS = 900; // 15 menit
 
-function loginUser(username, password) {
+function loginUser(username, password, requestedUnit) {
   var props = PropertiesService.getScriptProperties();
   var salt = props.getProperty('AUTH_SALT');
   var usersRaw = props.getProperty('AUTH_USERS_JSON');
@@ -252,6 +295,18 @@ function loginUser(username, password) {
     return { ok: false, error: 'Username atau password tidak valid.' };
   }
 
+  var accUnitAccess = normalizeUnitAccess(account.unitAccess);
+  if (requestedUnit) {
+    var reqUnit = normalizeUnit(requestedUnit);
+    if (accUnitAccess !== 'both' && accUnitAccess !== reqUnit) {
+      var unitLabel = reqUnit === 'mobile' ? 'CHO Mobile' : 'CHO Fixed';
+      return {
+        ok: false,
+        error: 'Akun "' + account.username + '" tidak memiliki akses ke unit ' + unitLabel + '.'
+      };
+    }
+  }
+
   cache.remove(failCacheKey);
 
   var token = generateSessionToken();
@@ -260,6 +315,7 @@ function loginUser(username, password) {
   var sessionObj = {
     username: account.username,
     role: account.role,
+    unitAccess: accUnitAccess,
     loginAt: now,
     expiresAt: expiresAt
   };
@@ -271,11 +327,26 @@ function loginUser(username, password) {
     token: token,
     user: {
       username: account.username,
-      role: account.role
+      role: account.role,
+      unitAccess: accUnitAccess
     },
     loginAt: now,
     expiresAt: expiresAt
   };
+}
+
+function verifyUnitAccess(sessionObj, rawUnit) {
+  if (!rawUnit) return { ok: true, unit: 'fixed' };
+  var unit = normalizeUnit(rawUnit);
+  var access = normalizeUnitAccess(sessionObj && sessionObj.unitAccess);
+  if (access !== 'both' && access !== unit) {
+    var label = unit === 'mobile' ? 'CHO Mobile' : 'CHO Fixed';
+    return {
+      ok: false,
+      error: 'Akses unit ditolak: akun Anda tidak memiliki izin ke ' + label + '.'
+    };
+  }
+  return { ok: true, unit: unit };
 }
 
 function verifySession(token, allowedRoles) {
@@ -333,6 +404,7 @@ function formatUserList(usersMap) {
     list.push({
       username: acc.username,
       role: acc.role,
+      unitAccess: normalizeUnitAccess(acc.unitAccess),
       createdAt: acc.createdAt || '',
       updatedAt: acc.updatedAt || ''
     });
@@ -405,9 +477,14 @@ function upsertUserAction(payload) {
   }
 
   var nowIso = new Date().toISOString();
+  var unitAccess =
+    payload && payload.unitAccess !== undefined
+      ? normalizeUnitAccess(payload.unitAccess)
+      : normalizeUnitAccess(existing && existing.unitAccess);
   usersMap[key] = {
     username: existing ? existing.username : rawUsername,
     role: role,
+    unitAccess: unitAccess,
     hash: password ? hashPassword(password, salt) : existing.hash,
     createdAt: existing && existing.createdAt ? existing.createdAt : nowIso,
     updatedAt: nowIso
@@ -471,7 +548,11 @@ function getOrCreateSheet(ss, name, headers) {
   return sheet;
 }
 
-function ensureMainSheet(ss) {
+function ensureMainSheet(ss, rawUnit) {
+  var unit = normalizeUnit(rawUnit);
+  if (unit === 'mobile') {
+    return getOrCreateSheet(ss, getUnitTabs('mobile').allData, HEADERS_ALL_DATA);
+  }
   var sheets = ss.getSheets();
   var mainSheet = sheets.length > 0 ? sheets[0] : ss.insertSheet(TAB_ALL_DATA);
   if (mainSheet.getLastRow() === 0) {
@@ -490,7 +571,7 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.6',
+        version: '2.7',
         timestamp: new Date().toISOString()
       });
     }
@@ -500,9 +581,14 @@ function doGet(e) {
       if (!auth.ok) {
         return jsonResponse(auth);
       }
+      var gUnitCheck = verifyUnitAccess(auth.session, params.unit);
+      if (!gUnitCheck.ok) {
+        return jsonResponse(gUnitCheck);
+      }
       return jsonResponse({
         ok: true,
-        data: readAllDashboardData(ss),
+        unit: gUnitCheck.unit,
+        data: readAllDashboardData(ss, gUnitCheck.unit),
         timestamp: new Date().toISOString()
       });
     }
@@ -521,7 +607,7 @@ function doPost(e) {
     var action = String(payload.action || 'append');
 
     if (action === 'login') {
-      return jsonResponse(loginUser(payload.username, payload.password));
+      return jsonResponse(loginUser(payload.username, payload.password, payload.unit));
     }
 
     if (action === 'logout') {
@@ -533,7 +619,11 @@ function doPost(e) {
       if (!v.ok) return jsonResponse(v);
       return jsonResponse({
         ok: true,
-        user: { username: v.session.username, role: v.session.role },
+        user: {
+          username: v.session.username,
+          role: v.session.role,
+          unitAccess: normalizeUnitAccess(v.session.unitAccess)
+        },
         expiresAt: v.session.expiresAt
       });
     }
@@ -541,10 +631,13 @@ function doPost(e) {
     if (action === 'getData') {
       var rAuth = verifySession(payload.token, ['view', 'input', 'admin']);
       if (!rAuth.ok) return jsonResponse(rAuth);
+      var rUnitCheck = verifyUnitAccess(rAuth.session, payload.unit);
+      if (!rUnitCheck.ok) return jsonResponse(rUnitCheck);
       var ssRead = SpreadsheetApp.getActiveSpreadsheet();
       return jsonResponse({
         ok: true,
-        data: readAllDashboardData(ssRead),
+        unit: rUnitCheck.unit,
+        data: readAllDashboardData(ssRead, rUnitCheck.unit),
         timestamp: new Date().toISOString()
       });
     }
@@ -552,6 +645,8 @@ function doPost(e) {
     if (action === 'append') {
       var wAuth = verifySession(payload.token, ['input', 'admin']);
       if (!wAuth.ok) return jsonResponse(wAuth);
+      var wUnitCheck = verifyUnitAccess(wAuth.session, payload.unit);
+      if (!wUnitCheck.ok) return jsonResponse(wUnitCheck);
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -560,10 +655,11 @@ function doPost(e) {
 
       var ssWrite = SpreadsheetApp.getActiveSpreadsheet();
       var rows = Array.isArray(payload.rows) ? payload.rows : [];
-      var insertedCount = appendRowsToSheets(ssWrite, rows, wAuth.session.username);
+      var insertedCount = appendRowsToSheets(ssWrite, rows, wAuth.session.username, wUnitCheck.unit);
 
       return jsonResponse({
         ok: true,
+        unit: wUnitCheck.unit,
         inserted: insertedCount,
         timestamp: new Date().toISOString()
       });
@@ -602,6 +698,8 @@ function doPost(e) {
     if (action === 'deleteOvertime') {
       var dAuth = verifySession(payload.token, ['admin']);
       if (!dAuth.ok) return jsonResponse(dAuth);
+      var dUnitCheck = verifyUnitAccess(dAuth.session, payload.unit);
+      if (!dUnitCheck.ok) return jsonResponse(dUnitCheck);
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -609,7 +707,7 @@ function doPost(e) {
       }
 
       var ssDel = SpreadsheetApp.getActiveSpreadsheet();
-      var deletedCount = deleteMatchingOvertimeRows(ssDel, payload.target || {});
+      var deletedCount = deleteMatchingOvertimeRows(ssDel, payload.target || {}, dUnitCheck.unit);
 
       return jsonResponse({
         ok: true,
@@ -621,6 +719,8 @@ function doPost(e) {
     if (action === 'updateRecord') {
       var updAuth = verifySession(payload.token, ['admin']);
       if (!updAuth.ok) return jsonResponse(updAuth);
+      var updUnitCheck = verifyUnitAccess(updAuth.session, payload.unit);
+      if (!updUnitCheck.ok) return jsonResponse(updUnitCheck);
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -628,7 +728,7 @@ function doPost(e) {
       }
 
       var ssUpd = SpreadsheetApp.getActiveSpreadsheet();
-      var updResult = updateRecordInSheets(ssUpd, payload, updAuth.session.username);
+      var updResult = updateRecordInSheets(ssUpd, payload, updAuth.session.username, updUnitCheck.unit);
 
       return jsonResponse({
         ok: updResult.updated > 0,
@@ -641,6 +741,8 @@ function doPost(e) {
     if (action === 'deleteRecord') {
       var delRecAuth = verifySession(payload.token, ['admin']);
       if (!delRecAuth.ok) return jsonResponse(delRecAuth);
+      var delUnitCheck = verifyUnitAccess(delRecAuth.session, payload.unit);
+      if (!delUnitCheck.ok) return jsonResponse(delUnitCheck);
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -648,7 +750,7 @@ function doPost(e) {
       }
 
       var ssDelRec = SpreadsheetApp.getActiveSpreadsheet();
-      var deletedRecCount = deleteRecordInSheets(ssDelRec, payload);
+      var deletedRecCount = deleteRecordInSheets(ssDelRec, payload, delUnitCheck.unit);
 
       return jsonResponse({
         ok: true,
@@ -660,6 +762,8 @@ function doPost(e) {
     if (action === 'updatePansolStatus') {
       var psAuth = verifySession(payload.token, ['input', 'admin']);
       if (!psAuth.ok) return jsonResponse(psAuth);
+      var psUnitCheck = verifyUnitAccess(psAuth.session, payload.unit);
+      if (!psUnitCheck.ok) return jsonResponse(psUnitCheck);
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -667,7 +771,7 @@ function doPost(e) {
       }
 
       var ssPs = SpreadsheetApp.getActiveSpreadsheet();
-      var psResult = updatePansolStatusInSheet(ssPs, payload, psAuth.session.username);
+      var psResult = updatePansolStatusInSheet(ssPs, payload, psAuth.session.username, psUnitCheck.unit);
 
       return jsonResponse({
         ok: psResult.updated > 0,
@@ -722,6 +826,8 @@ function doPost(e) {
     if (action === 'saveCustomMenu') {
       var cmSaveAuth = verifySession(payload.token, ['admin']);
       if (!cmSaveAuth.ok) return jsonResponse(cmSaveAuth);
+      var cmSaveUnitCheck = verifyUnitAccess(cmSaveAuth.session, payload.unit);
+      if (!cmSaveUnitCheck.ok) return jsonResponse(cmSaveUnitCheck);
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -729,12 +835,14 @@ function doPost(e) {
       }
 
       var ssCmSave = SpreadsheetApp.getActiveSpreadsheet();
-      return jsonResponse(saveCustomMenuAction(ssCmSave, payload));
+      return jsonResponse(saveCustomMenuAction(ssCmSave, payload, cmSaveUnitCheck.unit));
     }
 
     if (action === 'deleteCustomMenu') {
       var cmDelAuth = verifySession(payload.token, ['admin']);
       if (!cmDelAuth.ok) return jsonResponse(cmDelAuth);
+      var cmDelUnitCheck = verifyUnitAccess(cmDelAuth.session, payload.unit);
+      if (!cmDelUnitCheck.ok) return jsonResponse(cmDelUnitCheck);
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -742,7 +850,7 @@ function doPost(e) {
       }
 
       var ssCmDel = SpreadsheetApp.getActiveSpreadsheet();
-      return jsonResponse(deleteCustomMenuAction(ssCmDel, payload));
+      return jsonResponse(deleteCustomMenuAction(ssCmDel, payload, cmDelUnitCheck.unit));
     }
 
     return jsonResponse({ ok: false, error: 'Action POST tidak dikenal: ' + action });
@@ -791,9 +899,10 @@ function saveBriefingPhoto(row, recordId) {
   return '';
 }
 
-function getOrCreatePansolFolder() {
+function getOrCreatePansolFolder(rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var props = PropertiesService.getScriptProperties();
-  var folderId = props.getProperty('PANSOL_PDF_FOLDER_ID');
+  var folderId = props.getProperty(tabs.pansolFolderProp);
   if (folderId) {
     try {
       return DriveApp.getFolderById(folderId);
@@ -801,15 +910,15 @@ function getOrCreatePansolFolder() {
       // Folder lama tidak ditemukan, buat baru
     }
   }
-  var existing = DriveApp.getFoldersByName('BOLA - Pansol PDF');
+  var existing = DriveApp.getFoldersByName(tabs.pansolFolderName);
   var folder = existing.hasNext()
     ? existing.next()
-    : DriveApp.createFolder('BOLA - Pansol PDF');
-  props.setProperty('PANSOL_PDF_FOLDER_ID', folder.getId());
+    : DriveApp.createFolder(tabs.pansolFolderName);
+  props.setProperty(tabs.pansolFolderProp, folder.getId());
   return folder;
 }
 
-function savePansolPdf(row, recordId) {
+function savePansolPdf(row, recordId, rawUnit) {
   if (!row || !row.pdfBase64) return '';
   var base64Data = String(row.pdfBase64);
   var mimeType = String(row.pdfMimeType || 'application/pdf');
@@ -819,7 +928,7 @@ function savePansolPdf(row, recordId) {
     base64Data = base64Data.split('base64,')[1];
   }
 
-  var folder = getOrCreatePansolFolder();
+  var folder = getOrCreatePansolFolder(rawUnit);
   var bytes = Utilities.base64Decode(base64Data);
   var blob = Utilities.newBlob(bytes, mimeType, recordId + '_' + fileName);
   var file = folder.createFile(blob);
@@ -885,12 +994,13 @@ function sanitizeSheetCell(val) {
   return str;
 }
 
-function appendRowsToSheets(ss, rows, actorUsername) {
-  var mainSheet = ensureMainSheet(ss);
-  var otSheet = getOrCreateSheet(ss, TAB_OVERTIME, HEADERS_OVERTIME);
-  var brSheet = getOrCreateSheet(ss, TAB_BRIEFING, HEADERS_BRIEFING);
-  var isSheet = getOrCreateSheet(ss, TAB_ISSUE, HEADERS_ISSUE);
-  var paSheet = getOrCreateSheet(ss, TAB_PANSOL, HEADERS_PANSOL);
+function appendRowsToSheets(ss, rows, actorUsername, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
+  var mainSheet = ensureMainSheet(ss, tabs.unit);
+  var otSheet = getOrCreateSheet(ss, tabs.overtime, HEADERS_OVERTIME);
+  var brSheet = getOrCreateSheet(ss, tabs.briefing, HEADERS_BRIEFING);
+  var isSheet = getOrCreateSheet(ss, tabs.issue, HEADERS_ISSUE);
+  var paSheet = getOrCreateSheet(ss, tabs.pansol, HEADERS_PANSOL);
   var nowObj = new Date();
   var nowIso = nowObj.toISOString();
   var tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'Asia/Jakarta';
@@ -991,7 +1101,7 @@ function appendRowsToSheets(ss, rows, actorUsername) {
       count++;
     } else if (tipe === 'pansol') {
       ensurePansolStatusHeaders(paSheet);
-      var pdfUrl = savePansolPdf(r, recId);
+      var pdfUrl = savePansolPdf(r, recId, tabs.unit);
       var cleanJudul = sanitizeSheetCell(r.judul || '');
       paSheet.appendRow([
         recId,
@@ -1017,16 +1127,17 @@ function appendRowsToSheets(ss, rows, actorUsername) {
             replacedById: recId,
             replacedByJudul: String(r.judul || '')
           },
-          actorUsername
+          actorUsername,
+          tabs.unit
         );
       }
       count++;
     } else if (tipe === 'custom') {
-      var customMenusList = loadCustomMenus();
+      var customMenusList = loadCustomMenus(tabs.unit);
       var targetMenu = findCustomMenuById(customMenusList, r.menuId);
       if (targetMenu) {
         targetMenu = ensureCustomMenuSheet(ss, targetMenu);
-        saveCustomMenusList(updateMenuInList(customMenusList, targetMenu));
+        saveCustomMenusList(updateMenuInList(customMenusList, targetMenu), tabs.unit);
         var cSheet = ss.getSheetByName(targetMenu.sheetName);
         if (cSheet) {
           var maxCol = getCustomMenuMaxCol(targetMenu);
@@ -1051,7 +1162,7 @@ function appendRowsToSheets(ss, rows, actorUsername) {
             if (fld.type === 'auto_time') {
               rowArr[cIdx - 1] = serverJamUpload;
             } else if ((fld.type === 'pdf' || fld.type === 'image') && filesObj[fld.key] && filesObj[fld.key].base64) {
-              rowArr[cIdx - 1] = saveCustomFieldFile(filesObj[fld.key], targetMenu.id, recId, fld.key, fld.type);
+              rowArr[cIdx - 1] = saveCustomFieldFile(filesObj[fld.key], targetMenu.id, recId, fld.key, fld.type, tabs.unit);
             } else if (fld.type === 'number' || fld.type === 'time') {
               rowArr[cIdx - 1] = valsObj[fld.key] !== undefined && valsObj[fld.key] !== null ? String(valsObj[fld.key]) : '';
             } else {
@@ -1079,7 +1190,8 @@ function formatCellDate(val) {
   return String(val || '').trim();
 }
 
-function deleteMatchingOvertimeRows(ss, target) {
+function deleteMatchingOvertimeRows(ss, target, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var targetId = String(target.id || '').trim();
   var targetNama = normalizeStr(target.nama);
   var targetShift = normalizeStr(target.shiftCode);
@@ -1090,7 +1202,7 @@ function deleteMatchingOvertimeRows(ss, target) {
   var deleted = 0;
 
   // 1. Hapus dari tab Overtime
-  var otSheet = ss.getSheetByName(TAB_OVERTIME);
+  var otSheet = ss.getSheetByName(tabs.overtime);
   if (otSheet && otSheet.getLastRow() > 1) {
     var otVals = otSheet.getDataRange().getValues();
     for (var r = otVals.length - 1; r >= 1; r--) {
@@ -1118,8 +1230,8 @@ function deleteMatchingOvertimeRows(ss, target) {
     }
   }
 
-  // 2. Hapus dari sheet ALL DATA (sheets[0])
-  var mainSheet = ss.getSheets()[0];
+  // 2. Hapus dari sheet ALL DATA unit terkait
+  var mainSheet = ensureMainSheet(ss, tabs.unit);
   if (mainSheet && mainSheet.getLastRow() > 1) {
     var mVals = mainSheet.getDataRange().getValues();
     for (var m = mVals.length - 1; m >= 1; m--) {
@@ -1157,7 +1269,8 @@ function textPrefix(val, len) {
   return String(val || '').trim().slice(0, len || 80);
 }
 
-function updateRecordInSheets(ss, payload, actorUsername) {
+function updateRecordInSheets(ss, payload, actorUsername, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var tipe = String((payload && payload.tipe) || '').toLowerCase().trim();
   var targetId = String((payload && payload.id) || '').trim();
   var orig = (payload && payload.original) || {};
@@ -1166,7 +1279,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
   var updated = 0;
 
   if (tipe === 'overtime') {
-    var otSheet = ss.getSheetByName(TAB_OVERTIME);
+    var otSheet = ss.getSheetByName(tabs.overtime);
     var recId = targetId || Utilities.getUuid().slice(0, 12);
     if (otSheet && otSheet.getLastRow() > 1) {
       var otVals = otSheet.getDataRange().getValues();
@@ -1207,7 +1320,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
       }
     }
 
-    var mainOtSheet = ss.getSheets()[0];
+    var mainOtSheet = ensureMainSheet(ss, tabs.unit);
     if (mainOtSheet && mainOtSheet.getLastRow() > 1) {
       var mOtVals = mainOtSheet.getDataRange().getValues();
       for (var m = 1; m < mOtVals.length; m++) {
@@ -1250,7 +1363,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
   }
 
   if (tipe === 'briefing') {
-    var brSheet = ss.getSheetByName(TAB_BRIEFING);
+    var brSheet = ss.getSheetByName(tabs.briefing);
     var brRecId = targetId || Utilities.getUuid().slice(0, 12);
     var finalFotoUrl = '';
     if (rec.fotoBase64) {
@@ -1300,7 +1413,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
       }
     }
 
-    var mainBrSheet = ss.getSheets()[0];
+    var mainBrSheet = ensureMainSheet(ss, tabs.unit);
     if (mainBrSheet && mainBrSheet.getLastRow() > 1) {
       var mBrVals = mainBrSheet.getDataRange().getValues();
       for (var mb = 1; mb < mBrVals.length; mb++) {
@@ -1342,7 +1455,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
   }
 
   if (tipe === 'issue' || tipe === 'gangguan') {
-    var isSheet = ss.getSheetByName(TAB_ISSUE);
+    var isSheet = ss.getSheetByName(tabs.issue);
     var isRecId = targetId || Utilities.getUuid().slice(0, 12);
     if (isSheet && isSheet.getLastRow() > 1) {
       var isVals = isSheet.getDataRange().getValues();
@@ -1378,7 +1491,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
       }
     }
 
-    var mainIsSheet = ss.getSheets()[0];
+    var mainIsSheet = ensureMainSheet(ss, tabs.unit);
     if (mainIsSheet && mainIsSheet.getLastRow() > 1) {
       var mIsVals = mainIsSheet.getDataRange().getValues();
       for (var mi = 1; mi < mIsVals.length; mi++) {
@@ -1418,7 +1531,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
   }
 
   if (tipe === 'pansol') {
-    var paSheet = ss.getSheetByName(TAB_PANSOL);
+    var paSheet = ss.getSheetByName(tabs.pansol);
     var paRecId = targetId || Utilities.getUuid().slice(0, 12);
     if (paSheet && paSheet.getLastRow() > 1) {
       ensurePansolStatusHeaders(paSheet);
@@ -1440,7 +1553,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
           paRecId = pId || paRecId;
           var lockedJam = "'" + formatCellTime(pRow[3], ss);
           var nextPdfUrl = rec.pdfBase64
-            ? savePansolPdf(rec, paRecId)
+            ? savePansolPdf(rec, paRecId, tabs.unit)
             : String(rec.pdfUrl || pRow[7] || '');
           var nextFileName = String(rec.pdfFileName || pRow[6] || 'dokumen.pdf');
           var nextStatusNorm =
@@ -1482,7 +1595,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
   }
 
   if (tipe === 'custom') {
-    var cmMenus = loadCustomMenus();
+    var cmMenus = loadCustomMenus(tabs.unit);
     var cmMenu = findCustomMenuById(cmMenus, payload.menuId || orig.menuId);
     if (!cmMenu) return { updated: 0 };
     var cmSheet = ss.getSheetByName(cmMenu.sheetName);
@@ -1516,7 +1629,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
           if (cfDef.type === 'auto_time') {
             nextRow[cfIdx - 1] = formatCellTime(cRow[cfIdx - 1], ss);
           } else if ((cfDef.type === 'pdf' || cfDef.type === 'image') && cmRecFiles[cfDef.key] && cmRecFiles[cfDef.key].base64) {
-            nextRow[cfIdx - 1] = saveCustomFieldFile(cmRecFiles[cfDef.key], cmMenu.id, cId, cfDef.key, cfDef.type);
+            nextRow[cfIdx - 1] = saveCustomFieldFile(cmRecFiles[cfDef.key], cmMenu.id, cId, cfDef.key, cfDef.type, tabs.unit);
           } else if (cmRecVals[cfDef.key] !== undefined) {
             if (cfDef.type === 'number' || cfDef.type === 'time') {
               nextRow[cfIdx - 1] = String(cmRecVals[cfDef.key]);
@@ -1536,7 +1649,8 @@ function updateRecordInSheets(ss, payload, actorUsername) {
   return { updated: 0 };
 }
 
-function deleteMatchingBriefingRows(ss, target) {
+function deleteMatchingBriefingRows(ss, target, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var targetId = String(target.id || '').trim();
   var targetDate = String(target.tanggal || target.isoDate || '').trim();
   var targetKat = normalizeStr(target.kategori);
@@ -1544,7 +1658,7 @@ function deleteMatchingBriefingRows(ss, target) {
   var targetMat = textPrefix(target.materi, 60);
   var deleted = 0;
 
-  var brSheet = ss.getSheetByName(TAB_BRIEFING);
+  var brSheet = ss.getSheetByName(tabs.briefing);
   if (brSheet && brSheet.getLastRow() > 1) {
     var brVals = brSheet.getDataRange().getValues();
     for (var r = brVals.length - 1; r >= 1; r--) {
@@ -1569,7 +1683,7 @@ function deleteMatchingBriefingRows(ss, target) {
     }
   }
 
-  var mainSheet = ss.getSheets()[0];
+  var mainSheet = ensureMainSheet(ss, tabs.unit);
   if (mainSheet && mainSheet.getLastRow() > 1) {
     var mVals = mainSheet.getDataRange().getValues();
     for (var m = mVals.length - 1; m >= 1; m--) {
@@ -1600,7 +1714,8 @@ function deleteMatchingBriefingRows(ss, target) {
   return deleted;
 }
 
-function deleteMatchingIssueRows(ss, target) {
+function deleteMatchingIssueRows(ss, target, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var targetId = String(target.id || '').trim();
   var targetDate = String(target.tanggal || target.isoDate || '').trim();
   var targetApp = normalizeStr(target.aplikasi);
@@ -1608,7 +1723,7 @@ function deleteMatchingIssueRows(ss, target) {
   var targetRoot = textPrefix(target.rootCause, 60);
   var deleted = 0;
 
-  var isSheet = ss.getSheetByName(TAB_ISSUE);
+  var isSheet = ss.getSheetByName(tabs.issue);
   if (isSheet && isSheet.getLastRow() > 1) {
     var isVals = isSheet.getDataRange().getValues();
     for (var r = isVals.length - 1; r >= 1; r--) {
@@ -1633,7 +1748,7 @@ function deleteMatchingIssueRows(ss, target) {
     }
   }
 
-  var mainSheet = ss.getSheets()[0];
+  var mainSheet = ensureMainSheet(ss, tabs.unit);
   if (mainSheet && mainSheet.getLastRow() > 1) {
     var mVals = mainSheet.getDataRange().getValues();
     for (var m = mVals.length - 1; m >= 1; m--) {
@@ -1664,14 +1779,15 @@ function deleteMatchingIssueRows(ss, target) {
   return deleted;
 }
 
-function deleteMatchingPansolRows(ss, target) {
+function deleteMatchingPansolRows(ss, target, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var targetId = String(target.id || '').trim();
   var targetDate = String(target.tanggal || target.isoDate || '').trim();
   var targetCreator = normalizeStr(target.creator);
   var targetJudul = textPrefix(target.judul, 80);
   var deleted = 0;
 
-  var paSheet = ss.getSheetByName(TAB_PANSOL);
+  var paSheet = ss.getSheetByName(tabs.pansol);
   if (paSheet && paSheet.getLastRow() > 1) {
     var paVals = paSheet.getDataRange().getValues();
     for (var r = paVals.length - 1; r >= 1; r--) {
@@ -1696,34 +1812,36 @@ function deleteMatchingPansolRows(ss, target) {
   return deleted;
 }
 
-function deleteRecordInSheets(ss, payload) {
+function deleteRecordInSheets(ss, payload, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var tipe = String((payload && payload.tipe) || '').toLowerCase().trim();
   var target = (payload && payload.target) || {};
   if (tipe === 'overtime') {
-    return deleteMatchingOvertimeRows(ss, target);
+    return deleteMatchingOvertimeRows(ss, target, tabs.unit);
   }
   if (tipe === 'briefing') {
-    return deleteMatchingBriefingRows(ss, target);
+    return deleteMatchingBriefingRows(ss, target, tabs.unit);
   }
   if (tipe === 'issue' || tipe === 'gangguan') {
-    return deleteMatchingIssueRows(ss, target);
+    return deleteMatchingIssueRows(ss, target, tabs.unit);
   }
   if (tipe === 'pansol') {
-    return deleteMatchingPansolRows(ss, target);
+    return deleteMatchingPansolRows(ss, target, tabs.unit);
   }
   if (tipe === 'custom') {
-    return deleteMatchingCustomRows(ss, payload.menuId || target.menuId, target);
+    return deleteMatchingCustomRows(ss, payload.menuId || target.menuId, target, tabs.unit);
   }
   return 0;
 }
 
-function readAllDashboardData(ss) {
+function readAllDashboardData(ss, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var overtime = [];
   var briefing = [];
   var issues = [];
   var pansol = [];
 
-  var otSheet = ss.getSheetByName(TAB_OVERTIME);
+  var otSheet = ss.getSheetByName(tabs.overtime);
   if (otSheet && otSheet.getLastRow() > 1) {
     var otRows = otSheet.getDataRange().getValues();
     for (var i = 1; i < otRows.length; i++) {
@@ -1742,7 +1860,7 @@ function readAllDashboardData(ss) {
     }
   }
 
-  var brSheet = ss.getSheetByName(TAB_BRIEFING);
+  var brSheet = ss.getSheetByName(tabs.briefing);
   if (brSheet && brSheet.getLastRow() > 1) {
     var brRows = brSheet.getDataRange().getValues();
     for (var j = 1; j < brRows.length; j++) {
@@ -1759,7 +1877,7 @@ function readAllDashboardData(ss) {
     }
   }
 
-  var isSheet = ss.getSheetByName(TAB_ISSUE);
+  var isSheet = ss.getSheetByName(tabs.issue);
   if (isSheet && isSheet.getLastRow() > 1) {
     var isRange = isSheet.getDataRange();
     var isRows = isRange.getValues();
@@ -1778,7 +1896,7 @@ function readAllDashboardData(ss) {
     }
   }
 
-  var paSheet = ss.getSheetByName(TAB_PANSOL);
+  var paSheet = ss.getSheetByName(tabs.pansol);
   if (paSheet && paSheet.getLastRow() > 1) {
     var paRange = paSheet.getDataRange();
     var paRows = paRange.getValues();
@@ -1802,8 +1920,8 @@ function readAllDashboardData(ss) {
     }
   }
 
-  // Fallback jika data hanya ada di sheet ALL DATA (sheets[0])
-  if (overtime.length === 0 && briefing.length === 0 && issues.length === 0) {
+  // Fallback jika data CHO Fixed hanya ada di sheet ALL DATA (sheets[0])
+  if (tabs.unit === 'fixed' && overtime.length === 0 && briefing.length === 0 && issues.length === 0) {
     var mainSheet = ss.getSheets()[0];
     if (mainSheet && mainSheet.getLastRow() > 1) {
       var mRange = mainSheet.getDataRange();
@@ -1846,7 +1964,7 @@ function readAllDashboardData(ss) {
     }
   }
 
-  var customMenus = loadCustomMenus();
+  var customMenus = loadCustomMenus(tabs.unit);
   var customRecords = {};
   for (var cm = 0; cm < customMenus.length; cm++) {
     var menuDef = customMenus[cm];
@@ -2302,10 +2420,22 @@ function pushGithubCommitAction(payload, actorUsername) {
 // KELOLA MENU DINAMIS (CUSTOM MODULES)
 // ============================================================
 
-var RESERVED_TAB_NAMES = ['overtime', 'briefing', 'gangguan sistem', 'pansol', 'all data'];
+var RESERVED_TAB_NAMES = [
+  'overtime',
+  'briefing',
+  'gangguan sistem',
+  'pansol',
+  'all data',
+  'overtime mobile',
+  'briefing mobile',
+  'gangguan sistem mobile',
+  'pansol mobile',
+  'all data mobile'
+];
 
-function loadCustomMenus() {
-  var raw = PropertiesService.getScriptProperties().getProperty('CUSTOM_MENUS_JSON');
+function loadCustomMenus(rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
+  var raw = PropertiesService.getScriptProperties().getProperty(tabs.customMenusProp);
   if (!raw) return [];
   try {
     var parsed = JSON.parse(raw);
@@ -2315,8 +2445,9 @@ function loadCustomMenus() {
   }
 }
 
-function saveCustomMenusList(list) {
-  PropertiesService.getScriptProperties().setProperty('CUSTOM_MENUS_JSON', JSON.stringify(list || []));
+function saveCustomMenusList(list, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
+  PropertiesService.getScriptProperties().setProperty(tabs.customMenusProp, JSON.stringify(list || []));
 }
 
 function findCustomMenuById(menus, menuId) {
@@ -2439,9 +2570,10 @@ function ensureCustomMenuSheet(ss, menu) {
   };
 }
 
-function getOrCreateCustomFilesFolder() {
+function getOrCreateCustomFilesFolder(rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var props = PropertiesService.getScriptProperties();
-  var folderId = props.getProperty('CUSTOM_FILES_FOLDER_ID');
+  var folderId = props.getProperty(tabs.customFolderProp);
   if (folderId) {
     try {
       return DriveApp.getFolderById(folderId);
@@ -2449,15 +2581,15 @@ function getOrCreateCustomFilesFolder() {
       // Folder lama tidak ditemukan
     }
   }
-  var existing = DriveApp.getFoldersByName('BOLA - Custom Files');
+  var existing = DriveApp.getFoldersByName(tabs.customFolderName);
   var folder = existing.hasNext()
     ? existing.next()
-    : DriveApp.createFolder('BOLA - Custom Files');
-  props.setProperty('CUSTOM_FILES_FOLDER_ID', folder.getId());
+    : DriveApp.createFolder(tabs.customFolderName);
+  props.setProperty(tabs.customFolderProp, folder.getId());
   return folder;
 }
 
-function saveCustomFieldFile(fileObj, menuId, recordId, fieldKey, fieldType) {
+function saveCustomFieldFile(fileObj, menuId, recordId, fieldKey, fieldType, rawUnit) {
   if (!fileObj || !fileObj.base64) return '';
   var base64Data = String(fileObj.base64);
   if (base64Data.indexOf('base64,') !== -1) {
@@ -2468,7 +2600,7 @@ function saveCustomFieldFile(fileObj, menuId, recordId, fieldKey, fieldType) {
   var mimeType = String(fileObj.mimeType || defaultMime);
   var fileName = String(fileObj.fileName || (menuId + '_' + fieldKey + '_' + recordId + defaultExt));
 
-  var folder = getOrCreateCustomFilesFolder();
+  var folder = getOrCreateCustomFilesFolder(rawUnit);
   var bytes = Utilities.base64Decode(base64Data);
   var blob = Utilities.newBlob(bytes, mimeType, recordId + '_' + fieldKey + '_' + fileName);
   var file = folder.createFile(blob);
@@ -2479,8 +2611,8 @@ function saveCustomFieldFile(fileObj, menuId, recordId, fieldKey, fieldType) {
   return 'https://drive.google.com/file/d/' + file.getId() + '/view';
 }
 
-function deleteMatchingCustomRows(ss, menuId, target) {
-  var menus = loadCustomMenus();
+function deleteMatchingCustomRows(ss, menuId, target, rawUnit) {
+  var menus = loadCustomMenus(rawUnit);
   var menu = findCustomMenuById(menus, menuId);
   if (!menu) return 0;
   var sheet = ss.getSheetByName(menu.sheetName);
@@ -2501,11 +2633,13 @@ function deleteMatchingCustomRows(ss, menuId, target) {
   return deleted;
 }
 
-function saveCustomMenuAction(ss, payload) {
+function saveCustomMenuAction(ss, payload, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var rawMenu = (payload && payload.menu) || {};
   var menuId = String(rawMenu.id || '').trim();
   var name = String(rawMenu.name || '').trim();
-  var sheetName = sanitizeSheetTabName(rawMenu.sheetName || name);
+  var defaultSheetBase = tabs.unit === 'mobile' ? (name + ' Mobile') : name;
+  var sheetName = sanitizeSheetTabName(rawMenu.sheetName || defaultSheetBase);
   var fields = Array.isArray(rawMenu.fields) ? rawMenu.fields : [];
 
   if (!menuId || !name) {
@@ -2518,7 +2652,7 @@ function saveCustomMenuAction(ss, payload) {
     return { ok: false, error: 'Minimal 1 kolom input wajib ditambahkan.' };
   }
 
-  var menus = loadCustomMenus();
+  var menus = loadCustomMenus(tabs.unit);
   var existing = findCustomMenuById(menus, menuId);
 
   for (var i = 0; i < menus.length; i++) {
@@ -2579,7 +2713,7 @@ function saveCustomMenuAction(ss, payload) {
 
   var finalizedMenu = ensureCustomMenuSheet(ss, menuDraft);
   var nextMenus = updateMenuInList(menus, finalizedMenu);
-  saveCustomMenusList(nextMenus);
+  saveCustomMenusList(nextMenus, tabs.unit);
 
   return {
     ok: true,
@@ -2588,14 +2722,15 @@ function saveCustomMenuAction(ss, payload) {
   };
 }
 
-function deleteCustomMenuAction(ss, payload) {
+function deleteCustomMenuAction(ss, payload, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var menuId = String((payload && payload.menuId) || '').trim();
   var deleteSheet = Boolean(payload && payload.deleteSheet);
   if (!menuId) {
     return { ok: false, error: 'ID menu target wajib diisi.' };
   }
 
-  var menus = loadCustomMenus();
+  var menus = loadCustomMenus(tabs.unit);
   var target = findCustomMenuById(menus, menuId);
   if (!target) {
     return { ok: false, error: 'Menu tidak ditemukan.' };
@@ -2607,7 +2742,7 @@ function deleteCustomMenuAction(ss, payload) {
       nextMenus.push(menus[i]);
     }
   }
-  saveCustomMenusList(nextMenus);
+  saveCustomMenusList(nextMenus, tabs.unit);
 
   if (
     deleteSheet &&
@@ -2642,11 +2777,12 @@ function ensurePansolStatusHeaders(paSheet) {
   }
 }
 
-function updatePansolStatusInSheet(ss, payload, actorUsername) {
+function updatePansolStatusInSheet(ss, payload, actorUsername, rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
   var targetId = String((payload && payload.id) || '').trim();
   if (!targetId) return { updated: 0 };
 
-  var paSheet = ss.getSheetByName(TAB_PANSOL);
+  var paSheet = ss.getSheetByName(tabs.pansol);
   if (!paSheet || paSheet.getLastRow() <= 1) return { updated: 0 };
 
   ensurePansolStatusHeaders(paSheet);

@@ -1,4 +1,4 @@
-import type { DashboardDataset, DashboardTab } from '../types/dashboard';
+import type { ChoUnit, DashboardDataset, DashboardTab } from '../types/dashboard';
 import { extractBriefingPreview } from './briefingFormat';
 
 export interface DashboardNotification {
@@ -26,6 +26,11 @@ function normalizeUserKey(username: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, '_');
   return cleaned || 'anon';
+}
+
+function getScopedUserKey(username: string, unit: ChoUnit = 'fixed'): string {
+  const userKey = normalizeUserKey(username);
+  return unit === 'fixed' ? userKey : `${userKey}_${unit}`;
 }
 
 export function extractAllRecordIds(dataset: DashboardDataset): Set<string> {
@@ -227,11 +232,12 @@ export function detectPansolStatusChangeNotifications(
 }
 
 export function loadPansolStatusMap(
-  username: string
+  username: string,
+  unit: ChoUnit = 'fixed'
 ): Record<string, string> | null {
   try {
     const raw = localStorage.getItem(
-      `${PANSOL_STATUS_KEY_PREFIX}${normalizeUserKey(username)}`
+      `${PANSOL_STATUS_KEY_PREFIX}${getScopedUserKey(username, unit)}`
     );
     if (!raw) return null;
     const parsed = JSON.parse(raw);
@@ -245,11 +251,12 @@ export function loadPansolStatusMap(
 
 export function savePansolStatusMap(
   username: string,
-  map: Record<string, string>
+  map: Record<string, string>,
+  unit: ChoUnit = 'fixed'
 ): void {
   try {
     localStorage.setItem(
-      `${PANSOL_STATUS_KEY_PREFIX}${normalizeUserKey(username)}`,
+      `${PANSOL_STATUS_KEY_PREFIX}${getScopedUserKey(username, unit)}`,
       JSON.stringify(map)
     );
   } catch {
@@ -257,10 +264,13 @@ export function savePansolStatusMap(
   }
 }
 
-export function loadSeenRecordIds(username: string): Set<string> | null {
+export function loadSeenRecordIds(
+  username: string,
+  unit: ChoUnit = 'fixed'
+): Set<string> | null {
   try {
     const raw = localStorage.getItem(
-      `${SEEN_IDS_KEY_PREFIX}${normalizeUserKey(username)}`
+      `${SEEN_IDS_KEY_PREFIX}${getScopedUserKey(username, unit)}`
     );
     if (!raw) return null;
     const parsed = JSON.parse(raw);
@@ -271,11 +281,15 @@ export function loadSeenRecordIds(username: string): Set<string> | null {
   }
 }
 
-export function saveSeenRecordIds(username: string, ids: Set<string>): void {
+export function saveSeenRecordIds(
+  username: string,
+  ids: Set<string>,
+  unit: ChoUnit = 'fixed'
+): void {
   try {
     const list = Array.from(ids).slice(-MAX_STORED_SEEN_IDS);
     localStorage.setItem(
-      `${SEEN_IDS_KEY_PREFIX}${normalizeUserKey(username)}`,
+      `${SEEN_IDS_KEY_PREFIX}${getScopedUserKey(username, unit)}`,
       JSON.stringify(list)
     );
   } catch {
@@ -284,11 +298,12 @@ export function saveSeenRecordIds(username: string, ids: Set<string>): void {
 }
 
 export function loadStoredNotifications(
-  username: string
+  username: string,
+  unit: ChoUnit = 'fixed'
 ): DashboardNotification[] {
   try {
     const raw = localStorage.getItem(
-      `${NOTIFS_KEY_PREFIX}${normalizeUserKey(username)}`
+      `${NOTIFS_KEY_PREFIX}${getScopedUserKey(username, unit)}`
     );
     if (!raw) return [];
     const parsed = JSON.parse(raw);
@@ -300,11 +315,12 @@ export function loadStoredNotifications(
 
 export function saveStoredNotifications(
   username: string,
-  items: DashboardNotification[]
+  items: DashboardNotification[],
+  unit: ChoUnit = 'fixed'
 ): void {
   try {
     localStorage.setItem(
-      `${NOTIFS_KEY_PREFIX}${normalizeUserKey(username)}`,
+      `${NOTIFS_KEY_PREFIX}${getScopedUserKey(username, unit)}`,
       JSON.stringify(items.slice(0, MAX_STORED_NOTIFICATIONS))
     );
   } catch {

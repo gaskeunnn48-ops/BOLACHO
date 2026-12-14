@@ -9,6 +9,7 @@ import { extractBriefingPreview } from '../utils/briefingFormat';
 import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
 import { BRIEFING_CATEGORIES } from '../utils/shifts';
+import { UNIT_META } from '../utils/units';
 import {
   type PageSizeOption,
   paginateItems,
@@ -28,7 +29,7 @@ export function BriefingSection({
   onDeleteBriefing,
 }: BriefingSectionProps) {
   const { canEdit, canDelete } = useAuth();
-  const { dataset, selectedPeriod, selectedDate, setSelectedDate } =
+  const { activeUnit, dataset, selectedPeriod, selectedDate, setSelectedDate } =
     useDashboard();
   const { showToast } = useToast();
 
@@ -91,9 +92,10 @@ export function BriefingSection({
   const handleExportExcel = () => {
     if (filteredTableLogs.length === 0) return;
     const scopeTag = selectedDate || selectedPeriod || 'ALL';
+    const unitMeta = UNIT_META[activeUnit];
     downloadXlsx(
-      `BOLA_Briefing_${scopeTag}.xlsx`,
-      'Briefing CHO Fixed',
+      `BOLA_${unitMeta.filePrefix}_Briefing_${scopeTag}.xlsx`,
+      `Briefing ${unitMeta.shortLabel}`,
       ['Tanggal', 'Hari', 'Kategori', 'Materi Briefing', 'PIC', 'Foto URL'],
       filteredTableLogs.map((item) => [
         item.fullDate,

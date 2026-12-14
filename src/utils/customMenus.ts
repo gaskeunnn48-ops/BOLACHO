@@ -27,6 +27,11 @@ export const RESERVED_SHEET_NAMES = [
   'gangguan sistem',
   'pansol',
   'all data',
+  'overtime mobile',
+  'briefing mobile',
+  'gangguan sistem mobile',
+  'pansol mobile',
+  'all data mobile',
 ] as const;
 
 export const CUSTOM_FIELD_TYPE_LABELS: Record<CustomFieldType, string> = {

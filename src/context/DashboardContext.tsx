@@ -16,6 +16,7 @@ import type {
   AppendPansolPayload,
   AppendRowPayload,
   BriefingRecord,
+  ChoUnit,
   CustomMenuDef,
   CustomRecord,
   DashboardDataset,
@@ -42,12 +43,15 @@ import {
   loadCustomLogo,
   loadDemoDataset,
   loadPendingQueue,
+  loadSelectedUnit,
   resetDemoDataset,
   saveConfigToStorage,
   saveCustomLogo,
   saveDemoDataset,
   savePendingQueue,
+  saveSelectedUnit,
 } from '../services/storage';
+import { UNIT_META, canAccessUnit, getAllowedUnits } from '../utils/units';
 import { getAvailablePeriods } from '../utils/analytics';
 import {
   formatDateKey,
@@ -77,6 +81,8 @@ import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 
 interface DashboardContextValue {
+  activeUnit: ChoUnit;
+  setActiveUnit: (unit: ChoUnit) => void;
   dataset: DashboardDataset;
   customMenus: CustomMenuDef[];
   config: AppConfig;
@@ -212,21 +218,27 @@ function toCustomRecord(row: AppendCustomPayload): CustomRecord {
 }
 
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
-  const { session, canInput, canEdit, canDelete } = useAuth();
+  const { session, canInput, canEdit, canDelete, unitAccess } = useAuth();
   const { showToast } = useToast();
+
+  const [activeUnit, setActiveUnitState] = useState<ChoUnit>(() => loadSelectedUnit());
+  const activeUnitRef = useRef<ChoUnit>(activeUnit);
+  activeUnitRef.current = activeUnit;
 
   const [config, setConfig] = useState<AppConfig>(() => loadConfig());
   const [dataset, setDataset] = useState<DashboardDataset>(() => {
     const initialCfg = loadConfig();
+    const initialUnit = loadSelectedUnit();
     if (initialCfg.dataMode === 'demo') {
-      return loadDemoDataset();
+      return loadDemoDataset(initialUnit);
     }
     return { overtime: [], briefing: [], issues: [], pansol: [], customMenus: [], customRecords: {} };
   });
   const [selectedPeriod, setSelectedPeriodState] = useState<string>(() => {
     const initialCfg = loadConfig();
+    const initialUnit = loadSelectedUnit();
     if (initialCfg.dataMode === 'demo') {
-      const initialPeriods = getAvailablePeriods(loadDemoDataset());
+      const initialPeriods = getAvailablePeriods(loadDemoDataset(initialUnit));
       return initialPeriods[0] ?? 'ALL';
     }
     return '';
@@ -235,7 +247,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [pendingQueue, setPendingQueue] = useState<PendingQueueItem[]>(() =>
-    loadPendingQueue()
+    loadPendingQueue(loadSelectedUnit())
   );
   const [customLogo, setCustomLogo] = useState<string | null>(() => loadCustomLogo());
   const [notifications, setNotifications] = useState<DashboardNotification[]>([]);
@@ -249,6 +261,56 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const availablePeriods = useMemo(() => getAvailablePeriods(dataset), [dataset]);
 
   useEffect(() => {
+    document.title = `BOLA — ${UNIT_META[activeUnit].subtitle}`;
+  }, [activeUnit]);
+
+  const setActiveUnit = useCallback(
+    (nextUnit: ChoUnit) => {
+      if (session && !canAccessUnit(unitAccess, nextUnit)) {
+        showToast(
+          `Akun Anda tidak memiliki akses ke ${UNIT_META[nextUnit].shortLabel}.`,
+          'error'
+        );
+        return;
+      }
+      saveSelectedUnit(nextUnit);
+      activeUnitRef.current = nextUnit;
+      setActiveUnitState(nextUnit);
+      setSelectedDateState('');
+      setLastSyncedAt(null);
+      setSyncStatus('idle');
+      setPendingQueue(loadPendingQueue(nextUnit));
+      if (config.dataMode === 'demo') {
+        const local = loadDemoDataset(nextUnit);
+        setDataset(local);
+        const periods = getAvailablePeriods(local);
+        setSelectedPeriodState(periods[0] ?? 'ALL');
+      } else {
+        setDataset({
+          overtime: [],
+          briefing: [],
+          issues: [],
+          pansol: [],
+          customMenus: [],
+          customRecords: {},
+        });
+        setSelectedPeriodState('');
+      }
+    },
+    [config.dataMode, session, showToast, unitAccess]
+  );
+
+  useEffect(() => {
+    if (!session) return;
+    if (!canAccessUnit(unitAccess, activeUnit)) {
+      const fallback = getAllowedUnits(unitAccess)[0];
+      if (fallback && fallback !== activeUnit) {
+        setActiveUnit(fallback);
+      }
+    }
+  }, [session, unitAccess, activeUnit, setActiveUnit]);
+
+  useEffect(() => {
     const username = session?.username?.trim() || '';
     activeNotifUserRef.current = username;
     if (!username) {
@@ -257,10 +319,10 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setNotifications([]);
       return;
     }
-    knownIdsRef.current = loadSeenRecordIds(username);
-    knownPansolStatusRef.current = loadPansolStatusMap(username);
-    setNotifications(loadStoredNotifications(username));
-  }, [session?.username]);
+    knownIdsRef.current = loadSeenRecordIds(username, activeUnit);
+    knownPansolStatusRef.current = loadPansolStatusMap(username, activeUnit);
+    setNotifications(loadStoredNotifications(username, activeUnit));
+  }, [session?.username, activeUnit]);
 
   useEffect(() => {
     if (selectedPeriod !== 'ALL' && !availablePeriods.includes(selectedPeriod)) {
@@ -284,21 +346,32 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
   const syncData = useCallback(
     async (manual = false) => {
+      const unitSnapshot = activeUnit;
       if (config.dataMode === 'demo') {
-        const local = loadDemoDataset();
+        const local = loadDemoDataset(unitSnapshot);
+        if (unitSnapshot !== activeUnitRef.current) return;
         setDataset(local);
         setSyncStatus('synced');
         setLastSyncedAt(new Date());
         if (manual) {
-          showToast('Data Demo Lokal diperbarui.', 'success');
+          showToast(
+            `Data Demo ${UNIT_META[unitSnapshot].shortLabel} diperbarui.`,
+            'success'
+          );
         }
         return;
       }
 
       if (!session) return;
+      if (!canAccessUnit(unitAccess, unitSnapshot)) return;
       setSyncStatus('syncing');
       try {
-        const remote = await fetchLiveDashboardData(config, session.token);
+        const remote = await fetchLiveDashboardData(
+          config,
+          session.token,
+          unitSnapshot
+        );
+        if (unitSnapshot !== activeUnitRef.current) return;
         const username = activeNotifUserRef.current || session.username;
         const allIds = extractAllRecordIds(remote);
         const allStatusMap = extractPansolStatusMap(remote);
@@ -306,27 +379,27 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
         if (knownIdsRef.current === null) {
           knownIdsRef.current = allIds;
-          saveSeenRecordIds(username, allIds);
+          saveSeenRecordIds(username, allIds, unitSnapshot);
         } else {
           const incomingNew = detectNewRecordNotifications(
             remote,
             knownIdsRef.current
           );
           allIds.forEach((id) => knownIdsRef.current?.add(id));
-          saveSeenRecordIds(username, knownIdsRef.current);
+          saveSeenRecordIds(username, knownIdsRef.current, unitSnapshot);
           incomingNotifs.push(...incomingNew);
         }
 
         if (knownPansolStatusRef.current === null) {
           knownPansolStatusRef.current = allStatusMap;
-          savePansolStatusMap(username, allStatusMap);
+          savePansolStatusMap(username, allStatusMap, unitSnapshot);
         } else {
           const incomingStatusUpdates = detectPansolStatusChangeNotifications(
             remote,
             knownPansolStatusRef.current
           );
           knownPansolStatusRef.current = allStatusMap;
-          savePansolStatusMap(username, allStatusMap);
+          savePansolStatusMap(username, allStatusMap, unitSnapshot);
           incomingNotifs.push(...incomingStatusUpdates);
         }
 
@@ -338,7 +411,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             );
             if (fresh.length === 0) return prev;
             const merged = [...fresh, ...prev].slice(0, 30);
-            saveStoredNotifications(username, merged);
+            saveStoredNotifications(username, merged, unitSnapshot);
             return merged;
           });
 
@@ -372,9 +445,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setSyncStatus('synced');
         setLastSyncedAt(new Date());
         if (manual) {
-          showToast('Sinkronisasi dengan Google Sheet berhasil.', 'success');
+          showToast(
+            `Sinkronisasi ${UNIT_META[unitSnapshot].shortLabel} dengan Google Sheet berhasil.`,
+            'success'
+          );
         }
       } catch (err) {
+        if (unitSnapshot !== activeUnitRef.current) return;
         setSyncStatus('error');
         if (manual) {
           showToast(
@@ -384,7 +461,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [config, session, showToast, soundEnabled]
+    [activeUnit, config, session, showToast, soundEnabled, unitAccess]
   );
 
   useEffect(() => {
@@ -407,16 +484,20 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  const enqueuePending = useCallback((rows: AppendRowPayload[]) => {
-    setPendingQueue((prev) => {
-      const next: PendingQueueItem[] = [
-        ...prev,
-        { id: `q-${Date.now()}`, createdAt: Date.now(), rows },
-      ];
-      savePendingQueue(next);
-      return next;
-    });
-  }, []);
+  const enqueuePending = useCallback(
+    (rows: AppendRowPayload[]) => {
+      const unitSnapshot = activeUnitRef.current;
+      setPendingQueue((prev) => {
+        const next: PendingQueueItem[] = [
+          ...prev,
+          { id: `q-${Date.now()}`, createdAt: Date.now(), rows },
+        ];
+        savePendingQueue(next, unitSnapshot);
+        return next;
+      });
+    },
+    []
+  );
 
   const submitRows = useCallback(
     async (rows: AppendRowPayload[], label: string) => {
@@ -460,7 +541,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
                   `expired|${r.id}|${r.judul.trim()}`;
                 savePansolStatusMap(
                   activeNotifUserRef.current,
-                  knownPansolStatusRef.current
+                  knownPansolStatusRef.current,
+                  activeUnitRef.current
                 );
               }
             }
@@ -472,7 +554,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           }
         });
         if (config.dataMode === 'demo') {
-          saveDemoDataset(next);
+          saveDemoDataset(next, activeUnitRef.current);
         }
         return next;
       });
@@ -484,7 +566,11 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         const currentKnown = knownIdsRef.current ?? new Set<string>();
         submittedKeys.forEach((k) => currentKnown.add(k));
         knownIdsRef.current = currentKnown;
-        saveSeenRecordIds(activeNotifUserRef.current, currentKnown);
+        saveSeenRecordIds(
+          activeNotifUserRef.current,
+          currentKnown,
+          activeUnitRef.current
+        );
       }
 
       if (config.dataMode === 'demo') {
@@ -502,7 +588,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await appendRowsApi(config, session?.token ?? '', rows);
+        const res = await appendRowsApi(
+          config,
+          session?.token ?? '',
+          rows,
+          activeUnit
+        );
         if (!res.ok) {
           throw new Error(res.error || 'Apps Script menolak permintaan tulis.');
         }
@@ -588,7 +679,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           pansol: nextPansol,
         };
         if (config.dataMode === 'demo') {
-          saveDemoDataset(updatedDataset);
+          saveDemoDataset(updatedDataset, activeUnitRef.current);
         }
         return updatedDataset;
       });
@@ -598,7 +689,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           `${nextStatus}|${nextReplacedById}|${nextReplacedByJudul}`;
         savePansolStatusMap(
           activeNotifUserRef.current,
-          knownPansolStatusRef.current
+          knownPansolStatusRef.current,
+          activeUnitRef.current
         );
       }
 
@@ -620,12 +712,17 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await updatePansolStatusApi(config, session.token, {
-          id: record.id,
-          status: nextStatus,
-          replacedById: nextReplacedById,
-          replacedByJudul: nextReplacedByJudul,
-        });
+        const res = await updatePansolStatusApi(
+          config,
+          session.token,
+          {
+            id: record.id,
+            status: nextStatus,
+            replacedById: nextReplacedById,
+            replacedByJudul: nextReplacedByJudul,
+          },
+          activeUnit
+        );
         if (!res.ok) {
           throw new Error(res.error || 'Gagal memperbarui status Pansol.');
         }
@@ -692,7 +789,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             customMenus: nextMenus,
             customRecords: nextRecords,
           };
-          saveDemoDataset(next);
+          saveDemoDataset(next, activeUnitRef.current);
           return next;
         });
         showToast(`Menu "${finalized.name}" disimpan (Demo Lokal).`, 'success');
@@ -703,7 +800,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Harus login mode Apps Script untuk menyimpan menu baru.');
       }
 
-      const res = await saveCustomMenuApi(config, session.token, menu);
+      const res = await saveCustomMenuApi(config, session.token, menu, activeUnit);
       if (!res.ok || !res.menus) {
         throw new Error(res.error || 'Gagal menyimpan menu ke Apps Script.');
       }
@@ -747,7 +844,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             customMenus: nextMenus,
             customRecords: nextRecords,
           };
-          saveDemoDataset(next);
+          saveDemoDataset(next, activeUnitRef.current);
           return next;
         });
         showToast('Menu custom berhasil dihapus (Demo Lokal).', 'success');
@@ -758,7 +855,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Harus login mode Apps Script untuk menghapus menu.');
       }
 
-      const res = await deleteCustomMenuApi(config, session.token, menuId, deleteSheet);
+      const res = await deleteCustomMenuApi(
+        config,
+        session.token,
+        menuId,
+        deleteSheet,
+        activeUnit
+      );
       if (!res.ok || !res.menus) {
         throw new Error(res.error || 'Gagal menghapus menu dari Apps Script.');
       }
@@ -900,7 +1003,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
               `${nextStatus}|${nextReplacedById}|${nextReplacedByJudul}`;
             savePansolStatusMap(
               activeNotifUserRef.current,
-              knownPansolStatusRef.current
+              knownPansolStatusRef.current,
+              activeUnitRef.current
             );
           }
           next.pansol = next.pansol.map((r) =>
@@ -936,7 +1040,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (config.dataMode === 'demo') {
-          saveDemoDataset(next);
+          saveDemoDataset(next, activeUnitRef.current);
         }
         return next;
       });
@@ -963,7 +1067,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await updateRecordApi(config, session.token, payload);
+        const res = await updateRecordApi(
+          config,
+          session.token,
+          payload,
+          activeUnit
+        );
         if (!res.ok) {
           throw new Error(res.error || 'Gagal memperbarui data di Apps Script.');
         }
@@ -1019,7 +1128,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           customRecords: nextCustomRecords,
         };
         if (config.dataMode === 'demo') {
-          saveDemoDataset(next);
+          saveDemoDataset(next, activeUnitRef.current);
         }
         return next;
       });
@@ -1046,7 +1155,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const res = await deleteRecordApi(config, session?.token ?? '', target);
+        const res = await deleteRecordApi(
+          config,
+          session?.token ?? '',
+          target,
+          activeUnit
+        );
         if (!res.ok) {
           throw new Error(res.error || 'Gagal menghapus baris di Apps Script.');
         }
@@ -1081,7 +1195,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
     for (const item of pendingQueue) {
       try {
-        const res = await appendRowsApi(config, session.token, item.rows);
+        const res = await appendRowsApi(
+          config,
+          session.token,
+          item.rows,
+          activeUnit
+        );
         if (res.ok) {
           sentCount += item.rows.length;
         } else {
@@ -1093,7 +1212,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     }
 
     setPendingQueue(remaining);
-    savePendingQueue(remaining);
+    savePendingQueue(remaining, activeUnit);
 
     if (sentCount > 0) {
       showToast(`${sentCount} baris dari antrean berhasil disinkronkan.`, 'success');
@@ -1101,16 +1220,19 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     } else {
       showToast('Gagal mengirim ulang antrean. Periksa koneksi / URL Apps Script.', 'error');
     }
-  }, [config, pendingQueue, session, showToast, syncData]);
+  }, [activeUnit, config, pendingQueue, session, showToast, syncData]);
 
   const resetDemoData = useCallback(() => {
-    const fresh = resetDemoDataset();
+    const fresh = resetDemoDataset(activeUnit);
     setDataset(fresh);
     const periods = getAvailablePeriods(fresh);
     setSelectedPeriodState(periods[0] ?? 'ALL');
     setSelectedDateState('');
-    showToast('Dataset Demo dikembalikan ke kondisi awal.', 'success');
-  }, [showToast]);
+    showToast(
+      `Dataset Demo ${UNIT_META[activeUnit].shortLabel} dikembalikan ke kondisi awal.`,
+      'success'
+    );
+  }, [activeUnit, showToast]);
 
   const updateCustomLogo = useCallback(
     (dataUrl: string | null) => {
@@ -1145,7 +1267,11 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setNotifications((prev) => {
       const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
       if (activeNotifUserRef.current) {
-        saveStoredNotifications(activeNotifUserRef.current, next);
+        saveStoredNotifications(
+          activeNotifUserRef.current,
+          next,
+          activeUnitRef.current
+        );
       }
       return next;
     });
@@ -1155,7 +1281,11 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setNotifications((prev) => {
       const next = prev.map((n) => ({ ...n, read: true }));
       if (activeNotifUserRef.current) {
-        saveStoredNotifications(activeNotifUserRef.current, next);
+        saveStoredNotifications(
+          activeNotifUserRef.current,
+          next,
+          activeUnitRef.current
+        );
       }
       return next;
     });
@@ -1164,13 +1294,15 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const clearNotifications = useCallback(() => {
     setNotifications([]);
     if (activeNotifUserRef.current) {
-      saveStoredNotifications(activeNotifUserRef.current, []);
+      saveStoredNotifications(activeNotifUserRef.current, [], activeUnitRef.current);
     }
   }, []);
 
   return (
     <DashboardContext.Provider
       value={{
+        activeUnit,
+        setActiveUnit,
         dataset,
         customMenus,
         config,

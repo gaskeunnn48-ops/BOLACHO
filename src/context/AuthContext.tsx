@@ -1,5 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { AppConfig, AuthSession, DataMode, UserRole } from '../types/dashboard';
+import type {
+  AppConfig,
+  AuthSession,
+  ChoUnit,
+  DataMode,
+  UnitAccess,
+  UserRole,
+} from '../types/dashboard';
 import { loginLiveApi, logoutLiveApi } from '../services/api';
 import {
   cleanupLegacyStorage,
@@ -8,6 +15,7 @@ import {
   SESSION_STORAGE_KEY,
   SESSION_TIMEOUT_MS,
 } from '../services/storage';
+import { getAllowedUnits, normalizeUnitAccess } from '../utils/units';
 import { useToast } from './ToastContext';
 
 interface AuthContextValue {
@@ -16,12 +24,15 @@ interface AuthContextValue {
   canEdit: boolean;
   canDelete: boolean;
   isAdmin: boolean;
+  unitAccess: UnitAccess;
+  canSwitchUnit: boolean;
   loginDemo: (role: UserRole, customUsername?: string, remember?: boolean) => void;
   loginLive: (
     config: AppConfig,
     username: string,
     password: string,
-    remember?: boolean
+    remember?: boolean,
+    requestedUnit?: ChoUnit
   ) => Promise<void>;
   loginLegacyCsv: (
     role: UserRole,
@@ -78,6 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next: AuthSession = {
         username: username || DEMO_NAMES[role],
         role,
+        unitAccess: 'both',
         token: mode === 'demo' ? `demo-${role}-${now}` : 'legacy-csv-session',
         mode,
         loginAt: now,
@@ -112,9 +124,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       config: AppConfig,
       username: string,
       password: string,
-      remember = true
+      remember = true,
+      requestedUnit: ChoUnit = 'fixed'
     ) => {
-      const res = await loginLiveApi(config, username, password);
+      const res = await loginLiveApi(config, username, password, requestedUnit);
       if (!res.ok || !res.token || !res.user) {
         throw new Error(res.error || 'Login gagal. Periksa kredensial Anda.');
       }
@@ -122,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next: AuthSession = {
         username: res.user.username,
         role: res.user.role,
+        unitAccess: normalizeUnitAccess(res.user.unitAccess),
         token: res.token,
         mode: 'live-gas',
         loginAt: res.loginAt || now,
@@ -150,6 +164,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const canEdit = session?.role === 'admin';
   const canDelete = session?.role === 'admin';
   const isAdmin = session?.role === 'admin';
+  const unitAccess = normalizeUnitAccess(session?.unitAccess);
+  const canSwitchUnit = session ? getAllowedUnits(unitAccess).length > 1 : true;
 
   return (
     <AuthContext.Provider
@@ -159,6 +175,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         canEdit,
         canDelete,
         isAdmin,
+        unitAccess,
+        canSwitchUnit,
         loginDemo,
         loginLive,
         loginLegacyCsv,

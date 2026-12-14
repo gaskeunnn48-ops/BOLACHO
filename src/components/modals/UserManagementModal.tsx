@@ -21,8 +21,10 @@ import {
 import {
   ROLE_LABELS,
   type ManagedUser,
+  type UnitAccess,
   type UserRole,
 } from '../../types/dashboard';
+import { UNIT_ACCESS_LABELS, normalizeUnitAccess } from '../../utils/units';
 import { BolaLogo } from '../BolaLogo';
 
 interface UserManagementModalProps {
@@ -49,6 +51,7 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
 
   const [username, setUsername] = useState('');
   const [role, setRole] = useState<UserRole>('input');
+  const [unitAccess, setUnitAccess] = useState<UnitAccess>('both');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
@@ -56,6 +59,7 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
     setEditingUsername(null);
     setUsername('');
     setRole('input');
+    setUnitAccess('both');
     setPassword('');
     setShowPassword(false);
   }, []);
@@ -96,6 +100,7 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
     setEditingUsername(user.username);
     setUsername(user.username);
     setRole(user.role);
+    setUnitAccess(normalizeUnitAccess(user.unitAccess));
     setPassword('');
     setShowPassword(false);
     setConfirmDeleteUser(null);
@@ -129,6 +134,7 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
       const res = await upsertUserApi(config, session.token, {
         username: cleanName,
         role,
+        unitAccess,
         password: password || undefined,
         isNew,
       });
@@ -270,6 +276,9 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
                               >
                                 {ROLE_LABELS[u.role]}
                               </span>
+                              <span className="px-2 py-0.5 rounded-full bg-[#EEF5FF] text-[#1E3A8A] border border-[#D4E3FC] text-[10px] font-semibold">
+                                {UNIT_ACCESS_LABELS[normalizeUnitAccess(u.unitAccess)]}
+                              </span>
                               {isSelf && (
                                 <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[9.5px] font-bold">
                                   Anda
@@ -378,6 +387,21 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
                     <option value="admin">Administrator (Full CRUD + User)</option>
                     <option value="input">Inputer (Tambah Data)</option>
                     <option value="view">Viewer (Lihat Data Saja)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">
+                    Akses Unit
+                  </label>
+                  <select
+                    value={unitAccess}
+                    onChange={(e) => setUnitAccess(e.target.value as UnitAccess)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                  >
+                    <option value="both">Fixed &amp; Mobile (Semua Unit)</option>
+                    <option value="fixed">CHO Fixed Saja</option>
+                    <option value="mobile">CHO Mobile Saja</option>
                   </select>
                 </div>
 

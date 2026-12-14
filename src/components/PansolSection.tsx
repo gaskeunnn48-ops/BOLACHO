@@ -20,6 +20,7 @@ import { filterDatasetByPeriod } from '../utils/analytics';
 import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
 import { sanitizeSafeUrl } from '../utils/security';
+import { UNIT_META } from '../utils/units';
 import {
   type PageSizeOption,
   paginateItems,
@@ -50,7 +51,7 @@ export function PansolSection({
   const { canInput, canDelete, isAdmin } = useAuth();
   const canEditPansol = canInput;
   const showActions = canEditPansol || canDelete;
-  const { dataset, selectedPeriod, selectedDate, setSelectedDate } =
+  const { activeUnit, dataset, selectedPeriod, selectedDate, setSelectedDate } =
     useDashboard();
   const { showToast } = useToast();
 
@@ -154,9 +155,10 @@ export function PansolSection({
   const handleExportExcel = () => {
     if (filteredRows.length === 0) return;
     const scopeTag = selectedDate || selectedPeriod || 'ALL';
+    const unitMeta = UNIT_META[activeUnit];
     downloadXlsx(
-      `BOLA_Pansol_${scopeTag}.xlsx`,
-      'Pansol CHO Fixed',
+      `BOLA_${unitMeta.filePrefix}_Pansol_${scopeTag}.xlsx`,
+      `Pansol ${unitMeta.shortLabel}`,
       [
         'Tgl Upload',
         'Hari',

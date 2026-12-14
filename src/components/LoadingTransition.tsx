@@ -9,6 +9,7 @@ interface LoadingTransitionProps {
   progressDone: boolean;
   customLogo: string | null;
   variant?: 'login' | 'logout';
+  subtitle?: string;
 }
 
 export function LoadingTransition({
@@ -20,6 +21,7 @@ export function LoadingTransition({
   progressDone,
   customLogo,
   variant = 'login',
+  subtitle = 'Briefing, Overtime, Log Aplikasi CHO Fixed',
 }: LoadingTransitionProps) {
   if (!visible) return null;
 
@@ -89,7 +91,7 @@ export function LoadingTransition({
           BOLA
         </h2>
         <p className="mt-1.5 text-xs text-blue-100/85 font-medium">
-          Briefing, Overtime, Log Aplikasi CHO Fixed
+          {subtitle}
         </p>
 
         {/* User greeting badge */}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   Clock3,
   Eye,
   EyeOff,
@@ -14,6 +15,11 @@ import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
 import type { UserRole } from '../types/dashboard';
+import { UNIT_META } from '../utils/units';
+
+interface LoginGatewayProps {
+  onBackToPortal?: () => void;
+}
 
 function inferRoleFromUsername(username: string): UserRole {
   const lower = username.trim().toLowerCase();
@@ -22,10 +28,11 @@ function inferRoleFromUsername(username: string): UserRole {
   return 'admin';
 }
 
-export function LoginGateway() {
-  const { config, customLogo } = useDashboard();
+export function LoginGateway({ onBackToPortal }: LoginGatewayProps) {
+  const { activeUnit, config, customLogo } = useDashboard();
   const { loginDemo, loginLive, loginLegacyCsv } = useAuth();
   const { showToast } = useToast();
+  const unitMeta = UNIT_META[activeUnit];
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -51,7 +58,7 @@ export function LoginGateway() {
       }
       setSubmitting(true);
       try {
-        await loginLive(config, username.trim(), password, rememberMe);
+        await loginLive(config, username.trim(), password, rememberMe, activeUnit);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Gagal masuk ke dashboard.');
       } finally {
@@ -75,7 +82,13 @@ export function LoginGateway() {
     <div className="min-h-screen bg-gradient-to-br from-[#E6F0FD] via-[#F4F8FF] to-[#E2EDFC] flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-[860px] bg-white rounded-3xl shadow-[0_24px_60px_-15px_rgba(29,78,216,0.18)] border border-white/80 overflow-hidden grid grid-cols-1 md:grid-cols-2">
         {/* Left Royal-Blue Brand Showcase Panel (Matching Mockup) */}
-        <div className="relative overflow-hidden bg-gradient-to-br from-[#1D4ED8] via-[#2563EB] to-[#3B82F6] text-white p-7 sm:p-8 flex flex-col justify-between min-h-[380px] md:min-h-[470px]">
+        <div
+          className={`relative overflow-hidden bg-gradient-to-br ${
+            activeUnit === 'mobile'
+              ? 'from-[#15457A] via-[#2464A8] to-[#3787CE]'
+              : 'from-[#1D4ED8] via-[#2563EB] to-[#3B82F6]'
+          } text-white p-7 sm:p-8 flex flex-col justify-between min-h-[380px] md:min-h-[470px]`}
+        >
           {/* Soft ambient circles matching mockup */}
           <div className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full bg-white/10" />
           <div className="pointer-events-none absolute -bottom-16 -left-16 w-48 h-48 rounded-full bg-white/10" />
@@ -83,11 +96,16 @@ export function LoginGateway() {
 
           {/* Top-left title */}
           <div className="relative z-10">
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight leading-none">
-              BOLA
-            </h1>
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight leading-none">
+                BOLA
+              </h1>
+              <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10.5px] font-bold tracking-wide text-white">
+                {unitMeta.shortLabel}
+              </span>
+            </div>
             <p className="mt-1.5 text-[11px] sm:text-xs text-blue-100/90 font-medium">
-              Briefing, Overtime, Log Aplikasi CHO Fixed
+              {unitMeta.subtitle}
             </p>
           </div>
 
@@ -165,6 +183,17 @@ export function LoginGateway() {
 
         {/* Right Clean White Login Form Panel */}
         <div className="relative bg-white p-7 sm:p-9 flex flex-col justify-center">
+          {onBackToPortal && (
+            <button
+              type="button"
+              onClick={onBackToPortal}
+              className="self-start mb-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F1F6FE] hover:bg-[#E1ECFD] text-[#1D4ED8] text-[11px] font-bold transition"
+            >
+              <ArrowLeft className="w-3 h-3" />
+              Kembali ke Portal
+            </button>
+          )}
+
           {/* Centered Circular Icon + Brand Title */}
           <div className="flex flex-col items-center text-center">
             <div className="w-14 h-14 rounded-full bg-[#EAF2FF] p-1.5 flex items-center justify-center shadow-sm">
@@ -174,11 +203,16 @@ export function LoginGateway() {
                 className="w-full h-full rounded-full object-cover"
               />
             </div>
-            <h2 className="mt-3 text-lg font-extrabold text-[#0F1F3D] tracking-tight">
-              BOLA
-            </h2>
+            <div className="mt-3 flex items-center gap-1.5">
+              <h2 className="text-lg font-extrabold text-[#0F1F3D] tracking-tight">
+                BOLA
+              </h2>
+              <span className="px-2 py-0.5 rounded-full bg-[#E6F0FD] text-[#1D4ED8] text-[10px] font-bold">
+                {unitMeta.shortLabel}
+              </span>
+            </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Briefing, Overtime, Log Aplikasi CHO Fixed
+              {unitMeta.subtitle}
             </p>
           </div>
 

@@ -1,5 +1,8 @@
 export type UserRole = 'view' | 'input' | 'admin';
 
+export type ChoUnit = 'fixed' | 'mobile';
+export type UnitAccess = 'both' | 'fixed' | 'mobile';
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Administrator',
   input: 'Inputer',
@@ -157,6 +160,7 @@ export interface AppConfig {
 export interface AuthSession {
   username: string;
   role: UserRole;
+  unitAccess?: UnitAccess;
   token: string;
   mode: DataMode;
   loginAt: number;
@@ -272,6 +276,7 @@ export interface ExecutiveSummaryData {
 export interface ManagedUser {
   username: string;
   role: UserRole;
+  unitAccess?: UnitAccess;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -279,6 +284,7 @@ export interface ManagedUser {
 export interface UpsertUserPayload {
   username: string;
   role: UserRole;
+  unitAccess?: UnitAccess;
   password?: string;
   isNew?: boolean;
 }

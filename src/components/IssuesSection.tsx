@@ -7,6 +7,7 @@ import type { IssueRecord } from '../types/dashboard';
 import { computeDowntimeByApp, filterDatasetByPeriod } from '../utils/analytics';
 import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
+import { UNIT_META } from '../utils/units';
 import { DowntimeBarChart } from './charts/DowntimeBarChart';
 import {
   type PageSizeOption,
@@ -26,7 +27,7 @@ export function IssuesSection({
 }: IssuesSectionProps) {
   const { canEdit, canDelete } = useAuth();
   const showActions = canEdit || canDelete;
-  const { dataset, selectedPeriod, selectedDate, setSelectedDate } =
+  const { activeUnit, dataset, selectedPeriod, selectedDate, setSelectedDate } =
     useDashboard();
   const { showToast } = useToast();
 
@@ -81,9 +82,10 @@ export function IssuesSection({
   const handleExportExcel = () => {
     if (filteredIssues.length === 0) return;
     const scopeTag = selectedDate || selectedPeriod || 'ALL';
+    const unitMeta = UNIT_META[activeUnit];
     downloadXlsx(
-      `BOLA_Log_Gangguan_${scopeTag}.xlsx`,
-      'Log Gangguan CHO Fixed',
+      `BOLA_${unitMeta.filePrefix}_Log_Gangguan_${scopeTag}.xlsx`,
+      `Log Gangguan ${unitMeta.shortLabel}`,
       [
         'Tanggal',
         'Hari',

@@ -10,6 +10,7 @@ import { LoadingTransition } from './components/LoadingTransition';
 import { LoginGateway } from './components/LoginGateway';
 import { OvertimeSection } from './components/OvertimeSection';
 import { PansolSection } from './components/PansolSection';
+import { PortalGateway } from './components/PortalGateway';
 import { BriefingPreviewModal } from './components/modals/BriefingPreviewModal';
 import { ConfigModal } from './components/modals/ConfigModal';
 import {
@@ -36,10 +37,13 @@ import {
 } from './types/dashboard';
 import { filterDatasetByPeriod } from './utils/analytics';
 import { getCustomMenuIcon, getCustomMenuIdFromTab, isCustomTab } from './utils/customMenus';
+import { UNIT_META } from './utils/units';
 
 function DashboardShell() {
   const { session, isAdmin, logout } = useAuth();
   const {
+    activeUnit,
+    setActiveUnit,
     dataset,
     customMenus,
     config,
@@ -51,6 +55,7 @@ function DashboardShell() {
     deleteRecord,
   } = useDashboard();
 
+  const [authStep, setAuthStep] = useState<'portal' | 'login'>('portal');
   const [activeTab, setActiveTab] = useState<DashboardTab>('briefing');
   const [tabDirection, setTabDirection] = useState<'right' | 'left'>('right');
   const [inputModalOpen, setInputModalOpen] = useState(false);
@@ -102,6 +107,7 @@ function DashboardShell() {
 
     const t1 = window.setTimeout(() => {
       void logout(config);
+      setAuthStep('portal');
       setLogoutPhase('done');
     }, 420);
 
@@ -327,7 +333,17 @@ function DashboardShell() {
     <>
       {!session ? (
         <div className={logoutPhase === 'fading' ? 'bola-login-enter' : ''}>
-          <LoginGateway />
+          {authStep === 'portal' ? (
+            <PortalGateway
+              customLogo={customLogo}
+              onSelectUnit={(unit) => {
+                setActiveUnit(unit);
+                setAuthStep('login');
+              }}
+            />
+          ) : (
+            <LoginGateway onBackToPortal={() => setAuthStep('portal')} />
+          )}
         </div>
       ) : (
         <div
@@ -477,7 +493,7 @@ function DashboardShell() {
           </main>
 
           <footer className="max-w-[1380px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-3.5 text-center text-[10.5px] text-slate-400">
-            BOLA — Briefing, Overtime, Log Aplikasi CHO Fixed
+            BOLA — {UNIT_META[activeUnit].subtitle}
           </footer>
         </div>
       )}
@@ -541,6 +557,7 @@ function DashboardShell() {
           statusText={splashStatusText}
           progressDone={initialDataReady}
           customLogo={customLogo}
+          subtitle={UNIT_META[activeUnit].subtitle}
         />
       )}
       {showLogoutOverlay && logoutSnapshot && (
@@ -553,6 +570,7 @@ function DashboardShell() {
           statusText={logoutStatusText}
           progressDone={logoutPhase === 'done' || logoutPhase === 'fading'}
           customLogo={customLogo}
+          subtitle={UNIT_META[activeUnit].subtitle}
         />
       )}
       <ToastContainer />

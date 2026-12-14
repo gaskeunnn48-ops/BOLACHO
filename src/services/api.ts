@@ -3,6 +3,7 @@ import type {
   AppConfig,
   AppendRowPayload,
   BriefingRecord,
+  ChoUnit,
   CustomMenuDef,
   CustomRecord,
   DashboardDataset,
@@ -17,6 +18,7 @@ import type {
   OvertimeRecord,
   PansolRecord,
   PansolStatus,
+  UnitAccess,
   UpdateRecordPayload,
   UpsertUserPayload,
   UserRole,
@@ -38,6 +40,7 @@ export interface LoginResponse {
   user?: {
     username: string;
     role: UserRole;
+    unitAccess?: UnitAccess;
   };
   loginAt?: number;
   expiresAt?: number;
@@ -137,12 +140,14 @@ async function postGasJson<T>(url: string, body: unknown): Promise<T> {
 export async function loginLiveApi(
   config: AppConfig,
   username: string,
-  password: string
+  password: string,
+  unit: ChoUnit = 'fixed'
 ): Promise<LoginResponse> {
   return postGasJson<LoginResponse>(config.webhookUrl, {
     action: 'login',
     username,
     password,
+    unit,
   });
 }
 
@@ -347,7 +352,8 @@ export async function fetchCsvDataset(csvUrl: string): Promise<DashboardDataset>
 
 export async function fetchLiveDashboardData(
   config: AppConfig,
-  token: string
+  token: string,
+  unit: ChoUnit = 'fixed'
 ): Promise<DashboardDataset> {
   if (config.dataMode === 'live-csv') {
     return fetchCsvDataset(config.csvUrl);
@@ -356,6 +362,7 @@ export async function fetchLiveDashboardData(
   if (config.webhookUrl && token && token !== 'legacy-csv-session') {
     const res = await postGasJson<{
       ok: boolean;
+      unit?: ChoUnit;
       data?: {
         overtime?: RawGasOvertime[];
         briefing?: RawGasBriefing[];
@@ -368,9 +375,15 @@ export async function fetchLiveDashboardData(
     }>(config.webhookUrl, {
       action: 'getData',
       token,
+      unit,
     });
 
     if (res.ok && res.data) {
+      if (unit === 'mobile' && res.unit !== 'mobile') {
+        throw new Error(
+          'Backend Google Apps Script belum mendukung unit CHO Mobile (butuh Code.gs v2.7). Silakan salin Code.gs v2.7 ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.'
+        );
+      }
       return hydrateGasDataset(res.data);
     }
 
@@ -390,8 +403,13 @@ export async function fetchLiveDashboardData(
 export async function appendRowsApi(
   config: AppConfig,
   token: string,
-  rows: AppendRowPayload[]
+  rows: AppendRowPayload[],
+  unit: ChoUnit = 'fixed'
 ): Promise<{ ok: boolean; inserted?: number; error?: string }> {
+  const unitSource =
+    unit === 'mobile'
+      ? 'Operational Dashboard CHO MOBILE'
+      : 'Operational Dashboard CHO FIXED';
   if (config.dataMode === 'live-csv') {
     if (!config.webhookUrl) {
       throw new Error('URL Apps Script (/exec) belum dikonfigurasi.');
@@ -403,7 +421,8 @@ export async function appendRowsApi(
         'Content-Type': 'text/plain;charset=utf-8',
       },
       body: JSON.stringify({
-        source: 'Operational Dashboard CHO FIXED',
+        source: unitSource,
+        unit,
         timestamp: new Date().toISOString(),
         rows,
       }),
@@ -416,7 +435,8 @@ export async function appendRowsApi(
     {
       action: 'append',
       token,
-      source: 'Operational Dashboard CHO FIXED v2',
+      unit,
+      source: `${unitSource} v2`,
       timestamp: new Date().toISOString(),
       rows,
     }
@@ -426,8 +446,13 @@ export async function appendRowsApi(
 export async function deleteOvertimeApi(
   config: AppConfig,
   token: string,
-  target: OvertimeRecord
+  target: OvertimeRecord,
+  unit: ChoUnit = 'fixed'
 ): Promise<{ ok: boolean; deleted?: number; error?: string }> {
+  const unitSource =
+    unit === 'mobile'
+      ? 'Operational Dashboard CHO MOBILE'
+      : 'Operational Dashboard CHO FIXED';
   if (config.dataMode === 'live-csv') {
     if (!config.webhookUrl) {
       throw new Error('URL Apps Script (/exec) belum dikonfigurasi.');
@@ -440,7 +465,8 @@ export async function deleteOvertimeApi(
       },
       body: JSON.stringify({
         action: 'delete',
-        source: 'Operational Dashboard CHO FIXED',
+        unit,
+        source: unitSource,
         timestamp: new Date().toISOString(),
         target: {
           id: target.id,
@@ -461,7 +487,8 @@ export async function deleteOvertimeApi(
     {
       action: 'deleteOvertime',
       token,
-      source: 'Operational Dashboard CHO FIXED v2',
+      unit,
+      source: `${unitSource} v2`,
       timestamp: new Date().toISOString(),
       target: {
         id: target.id,
@@ -528,13 +555,15 @@ function serializeRecordSummary(target: DeleteTarget | UpdateRecordPayload) {
 export async function updateRecordApi(
   config: AppConfig,
   token: string,
-  payload: UpdateRecordPayload
+  payload: UpdateRecordPayload,
+  unit: ChoUnit = 'fixed'
 ): Promise<{ ok: boolean; updated?: number; error?: string }> {
   return postGasJson<{ ok: boolean; updated?: number; error?: string }>(
     config.webhookUrl,
     {
       action: 'updateRecord',
       token,
+      unit,
       tipe: payload.tipe,
       menuId: payload.tipe === 'custom' ? payload.menuId : undefined,
       id: payload.original.id,
@@ -547,16 +576,18 @@ export async function updateRecordApi(
 export async function deleteRecordApi(
   config: AppConfig,
   token: string,
-  target: DeleteTarget
+  target: DeleteTarget,
+  unit: ChoUnit = 'fixed'
 ): Promise<{ ok: boolean; deleted?: number; error?: string }> {
   if (config.dataMode === 'live-csv' && target.tipe === 'overtime') {
-    return deleteOvertimeApi(config, token, target.record);
+    return deleteOvertimeApi(config, token, target.record, unit);
   }
   return postGasJson<{ ok: boolean; deleted?: number; error?: string }>(
     config.webhookUrl,
     {
       action: 'deleteRecord',
       token,
+      unit,
       tipe: target.tipe,
       menuId: target.tipe === 'custom' ? target.menu.id : undefined,
       target: serializeRecordSummary(target),
@@ -709,7 +740,7 @@ export interface CustomMenuMutationResponse {
 function translateLegacyAppsScriptError(errorMsg?: string): string | undefined {
   if (!errorMsg) return errorMsg;
   if (errorMsg.includes('Action POST tidak dikenal')) {
-    return 'Backend Google Apps Script belum versi terbaru (butuh Code.gs v2.6). Silakan salin Code.gs terbaru ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.';
+    return 'Backend Google Apps Script belum versi terbaru (butuh Code.gs v2.7). Silakan salin Code.gs terbaru ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.';
   }
   return errorMsg;
 }
@@ -722,13 +753,15 @@ export async function updatePansolStatusApi(
     status: PansolStatus;
     replacedById?: string;
     replacedByJudul?: string;
-  }
+  },
+  unit: ChoUnit = 'fixed'
 ): Promise<{ ok: boolean; updated?: number; error?: string }> {
   const res = await postGasJson<{ ok: boolean; updated?: number; error?: string }>(
     config.webhookUrl,
     {
       action: 'updatePansolStatus',
       token,
+      unit,
       id: payload.id,
       status: payload.status,
       replacedById: payload.replacedById || '',
@@ -744,11 +777,13 @@ export async function updatePansolStatusApi(
 export async function saveCustomMenuApi(
   config: AppConfig,
   token: string,
-  menu: CustomMenuDef
+  menu: CustomMenuDef,
+  unit: ChoUnit = 'fixed'
 ): Promise<CustomMenuMutationResponse> {
   const res = await postGasJson<CustomMenuMutationResponse>(config.webhookUrl, {
     action: 'saveCustomMenu',
     token,
+    unit,
     menu,
   });
   return {
@@ -761,11 +796,13 @@ export async function deleteCustomMenuApi(
   config: AppConfig,
   token: string,
   menuId: string,
-  deleteSheet = false
+  deleteSheet = false,
+  unit: ChoUnit = 'fixed'
 ): Promise<CustomMenuMutationResponse> {
   const res = await postGasJson<CustomMenuMutationResponse>(config.webhookUrl, {
     action: 'deleteCustomMenu',
     token,
+    unit,
     menuId,
     deleteSheet,
   });

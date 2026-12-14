@@ -17,7 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { type DashboardTab, ROLE_LABELS } from '../types/dashboard';
+import { type ChoUnit, type DashboardTab, ROLE_LABELS } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
@@ -27,6 +27,7 @@ import {
   formatRelativeTimeId,
 } from '../utils/notifications';
 import { sanitizeSafeUrl } from '../utils/security';
+import { UNIT_META } from '../utils/units';
 import { BolaLogo } from './BolaLogo';
 import { PeriodCalendarPicker } from './PeriodCalendarPicker';
 
@@ -49,8 +50,10 @@ export function Header({
   onSelectTab,
   onRequestLogout,
 }: HeaderProps) {
-  const { session, canInput, isAdmin } = useAuth();
+  const { session, canInput, isAdmin, canSwitchUnit } = useAuth();
   const {
+    activeUnit,
+    setActiveUnit,
     config,
     syncStatus,
     lastSyncedAt,
@@ -206,13 +209,65 @@ export function Header({
             </div>
 
             <p className="text-[10.5px] text-blue-100/75 font-medium mt-0.5 truncate">
-              Briefing, Overtime, Log Aplikasi CHO Fixed
+              {UNIT_META[activeUnit].subtitle}
             </p>
           </div>
+
+          {/* Unit Switcher Pill (CHO Fixed | CHO Mobile) */}
+          {canSwitchUnit ? (
+            <div
+              role="group"
+              aria-label="Pilih unit operasional CHO"
+              className="hidden sm:inline-flex items-center p-0.5 rounded-full bg-white/10 border border-white/15 shrink-0 no-print"
+            >
+              {(['fixed', 'mobile'] as ChoUnit[]).map((u) => {
+                const isActive = activeUnit === u;
+                return (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => setActiveUnit(u)}
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold transition ${
+                      isActive
+                        ? 'bg-white text-[#0F1F3D] shadow-sm'
+                        : 'text-blue-100/80 hover:text-white'
+                    }`}
+                  >
+                    {UNIT_META[u].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full bg-white/12 border border-white/15 text-[10.5px] font-bold text-white shrink-0 no-print">
+              {UNIT_META[activeUnit].shortLabel}
+            </span>
+          )}
         </div>
 
         {/* Right: Single-Row Controls (Calendar Picker + Input Data + Admin Menu) */}
         <div className="flex flex-wrap items-center gap-2 no-print">
+          {canSwitchUnit && (
+            <div className="inline-flex sm:hidden items-center p-0.5 rounded-full bg-white/10 border border-white/15">
+              {(['fixed', 'mobile'] as ChoUnit[]).map((u) => {
+                const isActive = activeUnit === u;
+                return (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => setActiveUnit(u)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition ${
+                      isActive
+                        ? 'bg-white text-[#0F1F3D] shadow-sm'
+                        : 'text-blue-100/80 hover:text-white'
+                    }`}
+                  >
+                    {UNIT_META[u].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <PeriodCalendarPicker />
 
           {canInput && (
