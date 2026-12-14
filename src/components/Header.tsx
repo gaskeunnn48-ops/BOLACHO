@@ -213,8 +213,8 @@ export function Header({
             </p>
           </div>
 
-          {/* Unit Switcher Pill (CHO Fixed | CHO Mobile) */}
-          {canSwitchUnit ? (
+          {/* Unit Switcher Pill (CHO Fixed | CHO Mobile) - khusus Administrator */}
+          {isAdmin && canSwitchUnit && (
             <div
               role="group"
               aria-label="Pilih unit operasional CHO"
@@ -238,16 +238,12 @@ export function Header({
                 );
               })}
             </div>
-          ) : (
-            <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full bg-white/12 border border-white/15 text-[10.5px] font-bold text-white shrink-0 no-print">
-              {UNIT_META[activeUnit].shortLabel}
-            </span>
           )}
         </div>
 
         {/* Right: Single-Row Controls (Calendar Picker + Input Data + Admin Menu) */}
         <div className="flex flex-wrap items-center gap-2 no-print">
-          {canSwitchUnit && (
+          {isAdmin && canSwitchUnit && (
             <div className="inline-flex sm:hidden items-center p-0.5 rounded-full bg-white/10 border border-white/15">
               {(['fixed', 'mobile'] as ChoUnit[]).map((u) => {
                 const isActive = activeUnit === u;
