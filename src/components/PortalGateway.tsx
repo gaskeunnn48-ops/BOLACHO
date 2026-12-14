@@ -1,142 +1,152 @@
-import { ArrowRight, Building2, ShieldCheck, Smartphone } from 'lucide-react';
+import { ArrowRight, Building2 } from 'lucide-react';
 import bolaIconUrl from '../assets/bola-icon.png';
 import type { ChoUnit } from '../types/dashboard';
-import { UNIT_META } from '../utils/units';
 
 interface PortalGatewayProps {
   onSelectUnit: (unit: ChoUnit) => void;
   customLogo: string | null;
 }
 
-const FEATURE_PILLS = ['Briefing', 'Overtime', 'Log Aplikasi', 'Pansol'];
+const PORTAL_MODULES = [
+  { num: '01', title: 'Briefing', subtitle: 'Materi' },
+  { num: '02', title: 'Overtime', subtitle: 'Jam lembur CHO' },
+  { num: '03', title: 'Log Aplikasi', subtitle: 'Gangguan dan downtime' },
+  { num: '04', title: 'Pansol', subtitle: 'Dokumen dan tindak lanjut' },
+];
+
+function MobileSignalIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="4.5" y="4" width="9.5" height="16" rx="2" />
+      <path d="M8.5 7.5h1.5" />
+      <circle cx="9.25" cy="16.5" r="0.65" fill="currentColor" />
+      <path d="M16.5 9.5a3.5 3.5 0 0 1 0 5" />
+      <path d="M19 7.2a6.8 6.8 0 0 1 0 9.6" />
+    </svg>
+  );
+}
 
 export function PortalGateway({ onSelectUnit, customLogo }: PortalGatewayProps) {
   const logoSrc = customLogo || bolaIconUrl;
 
-  const cards: Array<{
-    unit: ChoUnit;
-    icon: typeof Building2;
-    badge: string;
-    gradientClass: string;
-    iconWrapClass: string;
-    pillClass: string;
-    ctaClass: string;
+  const units: Array<{
+    id: ChoUnit;
+    label: string;
+    description: string;
+    renderIcon: () => JSX.Element;
   }> = [
     {
-      unit: 'fixed',
-      icon: Building2,
-      badge: 'Unit Fixed Network',
-      gradientClass: 'from-[#102B63] via-[#1D4ED8] to-[#2563EB]',
-      iconWrapClass: 'bg-[#E6F0FD] text-[#1D4ED8] border-[#CFE0FC]',
-      pillClass: 'bg-[#F0F6FF] text-[#1E3A8A] border-[#D8E7FE]',
-      ctaClass:
-        'bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#2563EB] group-hover:from-[#16387D] group-hover:to-[#1D4ED8]',
+      id: 'fixed',
+      label: 'CHO Fixed',
+      description: 'Briefing, overtime, log gangguan aplikasi, dan Pansol',
+      renderIcon: () => <Building2 className="w-5 h-5" />,
     },
     {
-      unit: 'mobile',
-      icon: Smartphone,
-      badge: 'Unit Mobile Network',
-      gradientClass: 'from-[#15457A] via-[#2464A8] to-[#3787CE]',
-      iconWrapClass: 'bg-[#E5F2FB] text-[#1B5591] border-[#C8E1F6]',
-      pillClass: 'bg-[#EFF7FD] text-[#15457A] border-[#D1E6F9]',
-      ctaClass:
-        'bg-gradient-to-r from-[#15457A] via-[#2464A8] to-[#3787CE] group-hover:from-[#123B69] group-hover:to-[#2464A8]',
+      id: 'mobile',
+      label: 'CHO Mobile',
+      description: 'Briefing, overtime, log gangguan aplikasi, dan Pansol',
+      renderIcon: () => <MobileSignalIcon className="w-5 h-5" />,
     },
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#E6F0FD] via-[#F4F8FF] to-[#E2EDFC] flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-[920px] bg-white/95 backdrop-blur-sm rounded-3xl shadow-[0_24px_60px_-15px_rgba(29,78,216,0.18)] border border-white/80 overflow-hidden p-6 sm:p-9">
-        {/* Top Brand Header */}
-        <div className="flex flex-col items-center text-center">
-          <div className="w-16 h-16 rounded-full bg-[#EAF2FF] p-1.5 shadow-sm border border-[#D4E4FC] flex items-center justify-center">
-            <img
-              src={logoSrc}
-              alt="BOLA Logo"
-              className="w-full h-full rounded-full object-cover"
-            />
+    <div className="min-h-screen bg-gradient-to-br from-[#EAF1FD] via-[#F5F8FF] to-[#E5EEFC] flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-[900px] bg-white rounded-3xl shadow-[0_24px_60px_-15px_rgba(15,31,61,0.16)] border border-white/80 overflow-hidden grid grid-cols-1 md:grid-cols-[44%_56%]">
+        {/* Left Dark-Navy Showcase Panel */}
+        <div className="relative overflow-hidden bg-gradient-to-br from-[#071430] via-[#0B1F4B] to-[#143B87] text-white p-7 sm:p-9 flex flex-col justify-between min-h-[380px] md:min-h-[470px]">
+          {/* Decorative Concentric Circles in bottom-right */}
+          <div className="pointer-events-none absolute -bottom-24 -right-24 w-72 h-72 rounded-full border border-white/[0.06]" />
+          <div className="pointer-events-none absolute -bottom-16 -right-16 w-52 h-52 rounded-full border border-white/[0.06]" />
+          <div className="pointer-events-none absolute -bottom-8 -right-8 w-32 h-32 rounded-full border border-white/[0.06]" />
+
+          {/* Top Brand + Hero Copy */}
+          <div className="relative z-10">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl overflow-hidden shadow-md ring-1 ring-white/15 bg-white/10 shrink-0">
+                <img
+                  src={logoSrc}
+                  alt="BOLA Logo"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <span className="text-sm font-extrabold tracking-[0.22em] text-white">
+                BOLA
+              </span>
+            </div>
+
+            <h1 className="mt-6 text-[23px] sm:text-[26px] font-extrabold tracking-tight leading-snug text-white">
+              Satu portal untuk CHO.
+            </h1>
+            <p className="mt-2 text-xs text-blue-100/75 leading-relaxed">
+              Pantau briefing, overtime, log gangguan aplikasi, dan Pansol.
+            </p>
           </div>
 
-          <h1 className="mt-3.5 text-xl sm:text-2xl font-extrabold text-[#0F1F3D] tracking-tight">
-            BOLA — Portal Operasional CHO
-          </h1>
-          <p className="mt-1 text-xs sm:text-[13px] text-slate-500 font-medium max-w-md">
-            Pilih unit operasional untuk masuk ke dashboard monitoring.
-          </p>
-        </div>
-
-        {/* Unit Selection Cards */}
-        <div className="mt-7 grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-          {cards.map((card) => {
-            const meta = UNIT_META[card.unit];
-            const Icon = card.icon;
-            return (
-              <button
-                key={card.unit}
-                type="button"
-                onClick={() => onSelectUnit(card.unit)}
-                className="group relative text-left rounded-2xl bg-white border border-[#DCE6F5] hover:border-[#3B82F6] shadow-sm hover:shadow-[0_18px_40px_-14px_rgba(37,99,235,0.28)] transition-all duration-200 overflow-hidden flex flex-col justify-between p-5 sm:p-6 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40"
-              >
-                {/* Top gradient strip */}
-                <div
-                  className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${card.gradientClass}`}
-                />
-
-                <div>
-                  <div className="flex items-start justify-between gap-3 pt-1">
-                    <div
-                      className={`w-12 h-12 rounded-2xl border flex items-center justify-center shadow-xs transition-transform duration-200 group-hover:scale-105 ${card.iconWrapClass}`}
-                    >
-                      <Icon className="w-6 h-6" />
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-full border text-[10px] font-bold tracking-wide ${card.pillClass}`}
-                    >
-                      {card.badge}
-                    </span>
-                  </div>
-
-                  <h2 className="mt-4 text-lg font-extrabold text-[#0F1F3D] tracking-tight">
-                    {meta.shortLabel}
-                  </h2>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                    {meta.description}
-                  </p>
-
-                  <div className="mt-4 flex flex-wrap gap-1.5">
-                    {FEATURE_PILLS.map((pill) => (
-                      <span
-                        key={pill}
-                        className="px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200/80 text-[10px] font-semibold text-slate-600"
-                      >
-                        {pill}
-                      </span>
-                    ))}
+          {/* 4 Numbered Module Highlights */}
+          <div className="relative z-10 mt-7 space-y-3.5">
+            {PORTAL_MODULES.map((item) => (
+              <div key={item.num} className="flex items-center gap-3">
+                <div className="w-7 h-7 rounded-lg bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-[10.5px] font-bold text-blue-100/90 shrink-0">
+                  {item.num}
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="text-xs font-bold text-white">{item.title}</div>
+                  <div className="text-[11px] text-blue-200/65 mt-0.5">
+                    {item.subtitle}
                   </div>
                 </div>
+              </div>
+            ))}
+          </div>
+        </div>
 
-                <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    Klik untuk login ke unit ini
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-white text-[11px] font-bold shadow-sm transition ${card.ctaClass}`}
-                  >
-                    Masuk ke {meta.shortLabel}
-                    <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
-                  </span>
+        {/* Right White Unit-Selection Panel */}
+        <div className="bg-white p-7 sm:p-10 flex flex-col justify-center">
+          <div>
+            <h2 className="text-xl font-extrabold text-[#0F1F3D] tracking-tight">
+              Pilih unit CHO
+            </h2>
+            <p className="mt-1 text-xs text-slate-400 font-medium">
+              Pilih salah satu untuk membuka portal CHO.
+            </p>
+          </div>
+
+          <div className="mt-6 space-y-3.5">
+            {units.map((unit) => (
+              <button
+                key={unit.id}
+                type="button"
+                onClick={() => onSelectUnit(unit.id)}
+                className="group w-full text-left rounded-2xl border border-slate-200/85 hover:border-[#2563EB]/50 bg-white hover:bg-[#F9FBFF] hover:shadow-[0_12px_30px_-12px_rgba(37,99,235,0.22)] transition-all duration-200 p-4 sm:p-5 flex items-center gap-4 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/35"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#3B48C4] to-[#24329E] text-white shadow-[0_8px_20px_-6px_rgba(45,62,188,0.55)] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                  {unit.renderIcon()}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] font-extrabold text-[#0F1F3D]">
+                    {unit.label}
+                  </div>
+                  <p className="mt-0.5 text-[11.5px] text-slate-500 leading-snug">
+                    {unit.description}
+                  </p>
+                </div>
+
+                <div className="w-8 h-8 rounded-full border border-slate-200/90 group-hover:border-[#2563EB] group-hover:bg-[#EFF6FF] flex items-center justify-center text-[#0F1F3D] group-hover:text-[#1D4ED8] transition shrink-0">
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                 </div>
               </button>
-            );
-          })}
-        </div>
-
-        {/* Footer note */}
-        <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-500 text-center">
-          <ShieldCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-          <span>
-            Satu sistem BOLA dengan database &amp; notifikasi terpisah per unit operasional.
-          </span>
+            ))}
+          </div>
         </div>
       </div>
     </div>
