@@ -14,6 +14,7 @@ export interface DashboardNotification {
 }
 
 const SEEN_IDS_KEY_PREFIX = 'cho_seen_record_ids_v1_';
+const PANSOL_STATUS_KEY_PREFIX = 'cho_pansol_status_v1_';
 const NOTIFS_KEY_PREFIX = 'cho_notifications_v1_';
 const SOUND_PREF_KEY = 'cho_notif_sound_v1';
 const MAX_STORED_SEEN_IDS = 1500;
@@ -170,6 +171,90 @@ export function detectNewRecordNotifications(
   return created
     .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
     .map(({ sortKey: _ignored, ...rest }) => rest);
+}
+
+export function extractPansolStatusMap(
+  dataset: DashboardDataset
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  (dataset.pansol || []).forEach((p) => {
+    if (!p.id) return;
+    const status = p.status === 'expired' ? 'expired' : 'active';
+    map[p.id] = `${status}|${p.replacedById || ''}|${p.replacedByJudul || ''}`;
+  });
+  return map;
+}
+
+export function detectPansolStatusChangeNotifications(
+  dataset: DashboardDataset,
+  prevMap: Record<string, string>,
+  detectedAt = Date.now()
+): DashboardNotification[] {
+  const created: DashboardNotification[] = [];
+  (dataset.pansol || []).forEach((p) => {
+    if (!p.id || p.status !== 'expired') return;
+    const currentSig = `${p.status}|${p.replacedById || ''}|${p.replacedByJudul || ''}`;
+    if (prevMap[p.id] === currentSig) return;
+
+    const replacementJudul = (p.replacedByJudul || '').trim();
+    if (replacementJudul) {
+      created.push({
+        id: `notif-pansol-upd-${p.id}-${detectedAt}`,
+        recordId: `pansol-status:${p.id}:${currentSig}`,
+        tab: 'pansol',
+        moduleLabel: 'Pansol Terupdate',
+        title: `${p.judul} → ${replacementJudul}`,
+        subtitle: `Konten "${p.judul}" sudah expired dan digantikan menjadi "${replacementJudul}"`,
+        periodKey: p.periodKey,
+        detectedAt,
+        read: false,
+      });
+    } else {
+      created.push({
+        id: `notif-pansol-exp-${p.id}-${detectedAt}`,
+        recordId: `pansol-status:${p.id}:${currentSig}`,
+        tab: 'pansol',
+        moduleLabel: 'Pansol Expired',
+        title: `"${p.judul}" ditandai Expired`,
+        subtitle: `${p.fullDate} · Creator: ${p.creator}`,
+        periodKey: p.periodKey,
+        detectedAt,
+        read: false,
+      });
+    }
+  });
+  return created;
+}
+
+export function loadPansolStatusMap(
+  username: string
+): Record<string, string> | null {
+  try {
+    const raw = localStorage.getItem(
+      `${PANSOL_STATUS_KEY_PREFIX}${normalizeUserKey(username)}`
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePansolStatusMap(
+  username: string,
+  map: Record<string, string>
+): void {
+  try {
+    localStorage.setItem(
+      `${PANSOL_STATUS_KEY_PREFIX}${normalizeUserKey(username)}`,
+      JSON.stringify(map)
+    );
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function loadSeenRecordIds(username: string): Set<string> | null {

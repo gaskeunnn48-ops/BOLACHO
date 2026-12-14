@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { DashboardDataset } from '../../types/dashboard';
 import {
   detectNewRecordNotifications,
+  detectPansolStatusChangeNotifications,
   extractAllRecordIds,
+  extractPansolStatusMap,
   formatRelativeTimeId,
 } from '../notifications';
 
@@ -122,5 +124,41 @@ describe('notifications helpers', () => {
     expect(formatRelativeTimeId(base - 5 * 60_000, base)).toBe('5 mnt lalu');
     expect(formatRelativeTimeId(base - 3 * 3_600_000, base)).toBe('3 jam lalu');
     expect(formatRelativeTimeId(base - 2 * 86_400_000, base)).toBe('2 hari lalu');
+  });
+
+  it('detects Pansol expired and replacement updates (Konten A -> Konten B)', () => {
+    const dataset = makeSampleDataset();
+    const prevMap = extractPansolStatusMap(dataset);
+
+    dataset.pansol = [
+      {
+        ...dataset.pansol[0],
+        status: 'expired',
+        replacedById: 'pa-2',
+        replacedByJudul: 'Panduan Reset ONT v2',
+      },
+      {
+        ...dataset.pansol[0],
+        id: 'pa-2',
+        judul: 'Panduan Reset ONT v2',
+        status: 'active',
+      },
+    ];
+
+    const updates = detectPansolStatusChangeNotifications(
+      dataset,
+      prevMap,
+      1700000000000
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0].moduleLabel).toBe('Pansol Terupdate');
+    expect(updates[0].title).toBe('Panduan Reset ONT → Panduan Reset ONT v2');
+    expect(updates[0].subtitle).toContain('digantikan menjadi');
+
+    const secondPass = detectPansolStatusChangeNotifications(
+      dataset,
+      extractPansolStatusMap(dataset)
+    );
+    expect(secondPass).toHaveLength(0);
   });
 });

@@ -23,6 +23,7 @@ import type {
   IssueRecord,
   OvertimeRecord,
   PansolRecord,
+  PansolStatus,
   PendingQueueItem,
   SyncStatus,
   UpdateRecordPayload,
@@ -33,6 +34,7 @@ import {
   deleteRecordApi,
   fetchLiveDashboardData,
   saveCustomMenuApi,
+  updatePansolStatusApi,
   updateRecordApi,
 } from '../services/api';
 import {
@@ -57,13 +59,17 @@ import {
 import {
   type DashboardNotification,
   detectNewRecordNotifications,
+  detectPansolStatusChangeNotifications,
   extractAllRecordIds,
+  extractPansolStatusMap,
   extractPayloadTrackingKeys,
   loadNotifSoundEnabled,
+  loadPansolStatusMap,
   loadSeenRecordIds,
   loadStoredNotifications,
   playNotificationChime,
   saveNotifSoundEnabled,
+  savePansolStatusMap,
   saveSeenRecordIds,
   saveStoredNotifications,
 } from '../utils/notifications';
@@ -98,6 +104,10 @@ interface DashboardContextValue {
   addIssueRow: (row: AppendIssuePayload) => Promise<void>;
   addPansolRow: (row: AppendPansolPayload) => Promise<void>;
   addCustomRow: (row: AppendCustomPayload, menuName?: string) => Promise<void>;
+  updatePansolStatus: (
+    record: PansolRecord,
+    next: { status: PansolStatus; replacedById?: string; replacedByJudul?: string }
+  ) => Promise<void>;
   saveCustomMenu: (menu: CustomMenuDef) => Promise<CustomMenuDef[]>;
   deleteCustomMenu: (menuId: string, deleteSheet?: boolean) => Promise<CustomMenuDef[]>;
   updateRecord: (payload: UpdateRecordPayload) => Promise<void>;
@@ -172,6 +182,9 @@ function toPansolRecord(row: AppendPansolPayload): PansolRecord {
     judul: row.judul.trim(),
     pdfFileName: row.pdfFileName,
     pdfUrl: row.pdfBase64,
+    status: 'active',
+    replacedById: '',
+    replacedByJudul: '',
   };
 }
 
@@ -230,6 +243,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     loadNotifSoundEnabled()
   );
   const knownIdsRef = useRef<Set<string> | null>(null);
+  const knownPansolStatusRef = useRef<Record<string, string> | null>(null);
   const activeNotifUserRef = useRef<string>('');
 
   const availablePeriods = useMemo(() => getAvailablePeriods(dataset), [dataset]);
@@ -239,10 +253,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     activeNotifUserRef.current = username;
     if (!username) {
       knownIdsRef.current = null;
+      knownPansolStatusRef.current = null;
       setNotifications([]);
       return;
     }
     knownIdsRef.current = loadSeenRecordIds(username);
+    knownPansolStatusRef.current = loadPansolStatusMap(username);
     setNotifications(loadStoredNotifications(username));
   }, [session?.username]);
 
@@ -285,44 +301,63 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         const remote = await fetchLiveDashboardData(config, session.token);
         const username = activeNotifUserRef.current || session.username;
         const allIds = extractAllRecordIds(remote);
+        const allStatusMap = extractPansolStatusMap(remote);
+        const incomingNotifs: DashboardNotification[] = [];
+
         if (knownIdsRef.current === null) {
           knownIdsRef.current = allIds;
           saveSeenRecordIds(username, allIds);
         } else {
-          const incoming = detectNewRecordNotifications(
+          const incomingNew = detectNewRecordNotifications(
             remote,
             knownIdsRef.current
           );
           allIds.forEach((id) => knownIdsRef.current?.add(id));
           saveSeenRecordIds(username, knownIdsRef.current);
+          incomingNotifs.push(...incomingNew);
+        }
 
-          if (incoming.length > 0) {
-            setNotifications((prev) => {
-              const existingRecordIds = new Set(prev.map((n) => n.recordId));
-              const fresh = incoming.filter(
-                (n) => !existingRecordIds.has(n.recordId)
-              );
-              if (fresh.length === 0) return prev;
-              const merged = [...fresh, ...prev].slice(0, 30);
-              saveStoredNotifications(username, merged);
-              return merged;
-            });
+        if (knownPansolStatusRef.current === null) {
+          knownPansolStatusRef.current = allStatusMap;
+          savePansolStatusMap(username, allStatusMap);
+        } else {
+          const incomingStatusUpdates = detectPansolStatusChangeNotifications(
+            remote,
+            knownPansolStatusRef.current
+          );
+          knownPansolStatusRef.current = allStatusMap;
+          savePansolStatusMap(username, allStatusMap);
+          incomingNotifs.push(...incomingStatusUpdates);
+        }
 
-            if (incoming.length === 1) {
-              const item = incoming[0];
-              showToast(
-                `Informasi baru (${item.moduleLabel}): ${item.title}`,
-                'info'
-              );
-            } else {
-              showToast(
-                `${incoming.length} informasi baru masuk di dashboard. Klik lonceng notifikasi untuk melihat.`,
-                'info'
-              );
-            }
-            if (soundEnabled) {
-              playNotificationChime();
-            }
+        if (incomingNotifs.length > 0) {
+          setNotifications((prev) => {
+            const existingRecordIds = new Set(prev.map((n) => n.recordId));
+            const fresh = incomingNotifs.filter(
+              (n) => !existingRecordIds.has(n.recordId)
+            );
+            if (fresh.length === 0) return prev;
+            const merged = [...fresh, ...prev].slice(0, 30);
+            saveStoredNotifications(username, merged);
+            return merged;
+          });
+
+          if (incomingNotifs.length === 1) {
+            const item = incomingNotifs[0];
+            showToast(
+              item.moduleLabel === 'Pansol Terupdate'
+                ? item.subtitle
+                : `Informasi baru (${item.moduleLabel}): ${item.title}`,
+              'info'
+            );
+          } else {
+            showToast(
+              `${incomingNotifs.length} pembaruan informasi masuk di dashboard. Klik lonceng notifikasi untuk melihat.`,
+              'info'
+            );
+          }
+          if (soundEnabled) {
+            playNotificationChime();
           }
         }
 
@@ -409,6 +444,26 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           } else if (r.tipe === 'issue') {
             next.issues.unshift(toIssueRecord(r));
           } else if (r.tipe === 'pansol') {
+            if (r.replacesPansolId) {
+              next.pansol = next.pansol.map((item) =>
+                item.id === r.replacesPansolId
+                  ? {
+                      ...item,
+                      status: 'expired',
+                      replacedById: r.id,
+                      replacedByJudul: r.judul.trim(),
+                    }
+                  : item
+              );
+              if (activeNotifUserRef.current && knownPansolStatusRef.current) {
+                knownPansolStatusRef.current[r.replacesPansolId] =
+                  `expired|${r.id}|${r.judul.trim()}`;
+                savePansolStatusMap(
+                  activeNotifUserRef.current,
+                  knownPansolStatusRef.current
+                );
+              }
+            }
             next.pansol.unshift(toPansolRecord(r));
           } else if (r.tipe === 'custom') {
             const list = [...(nextCustomRecords[r.menuId] || [])];
@@ -499,6 +554,95 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       await submitRows([row], menuName ? `Data ${menuName}` : 'Data Menu Custom');
     },
     [submitRows]
+  );
+
+  const updatePansolStatus = useCallback(
+    async (
+      record: PansolRecord,
+      next: { status: PansolStatus; replacedById?: string; replacedByJudul?: string }
+    ) => {
+      if (!canInput) {
+        throw new Error('Role Anda tidak memiliki izin mengubah status Pansol.');
+      }
+
+      const nextStatus: PansolStatus =
+        next.status === 'expired' ? 'expired' : 'active';
+      const nextReplacedById =
+        nextStatus === 'expired' ? (next.replacedById || '').trim() : '';
+      const nextReplacedByJudul =
+        nextStatus === 'expired' ? (next.replacedByJudul || '').trim() : '';
+
+      setDataset((prev) => {
+        const nextPansol = (prev.pansol || []).map((p) =>
+          p.id === record.id
+            ? {
+                ...p,
+                status: nextStatus,
+                replacedById: nextReplacedById,
+                replacedByJudul: nextReplacedByJudul,
+              }
+            : p
+        );
+        const updatedDataset: DashboardDataset = {
+          ...prev,
+          pansol: nextPansol,
+        };
+        if (config.dataMode === 'demo') {
+          saveDemoDataset(updatedDataset);
+        }
+        return updatedDataset;
+      });
+
+      if (activeNotifUserRef.current && knownPansolStatusRef.current) {
+        knownPansolStatusRef.current[record.id] =
+          `${nextStatus}|${nextReplacedById}|${nextReplacedByJudul}`;
+        savePansolStatusMap(
+          activeNotifUserRef.current,
+          knownPansolStatusRef.current
+        );
+      }
+
+      const successMsg =
+        nextStatus === 'expired'
+          ? nextReplacedByJudul
+            ? `Konten "${record.judul}" ditandai Expired & digantikan menjadi "${nextReplacedByJudul}".`
+            : `Konten "${record.judul}" ditandai Expired.`
+          : `Status konten "${record.judul}" dikembalikan menjadi Aktif.`;
+
+      if (config.dataMode === 'demo') {
+        showToast(`${successMsg} (Demo Lokal)`, 'success');
+        return;
+      }
+
+      if (!session?.token || !config.webhookUrl) {
+        showToast('Harus login mode Apps Script untuk memperbarui status Pansol.', 'error');
+        return;
+      }
+
+      try {
+        const res = await updatePansolStatusApi(config, session.token, {
+          id: record.id,
+          status: nextStatus,
+          replacedById: nextReplacedById,
+          replacedByJudul: nextReplacedByJudul,
+        });
+        if (!res.ok) {
+          throw new Error(res.error || 'Gagal memperbarui status Pansol.');
+        }
+        showToast(successMsg, 'success');
+        window.setTimeout(() => {
+          void syncData(false);
+        }, 1200);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal memperbarui status Pansol.',
+          'error'
+        );
+        void syncData(false);
+        throw err;
+      }
+    },
+    [canInput, config, session, showToast, syncData]
   );
 
   const customMenus = useMemo(
@@ -719,6 +863,22 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           );
         } else if (payload.tipe === 'pansol') {
           const dt = parseFlexibleDate(payload.updated.tanggal) ?? payload.original.dateObj;
+          const nextStatus: PansolStatus =
+            payload.updated.status === 'expired'
+              ? 'expired'
+              : payload.updated.status === 'active'
+              ? 'active'
+              : payload.original.status === 'expired'
+              ? 'expired'
+              : 'active';
+          const nextReplacedById =
+            nextStatus === 'expired'
+              ? payload.updated.replacedById ?? payload.original.replacedById ?? ''
+              : '';
+          const nextReplacedByJudul =
+            nextStatus === 'expired'
+              ? payload.updated.replacedByJudul ?? payload.original.replacedByJudul ?? ''
+              : '';
           const updatedItem: PansolRecord = {
             ...payload.original,
             isoDate: formatIsoDate(dt),
@@ -731,7 +891,18 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             judul: payload.updated.judul.trim(),
             pdfFileName: payload.updated.pdfFileName,
             pdfUrl: payload.updated.pdfBase64 || payload.updated.pdfUrl || payload.original.pdfUrl,
+            status: nextStatus,
+            replacedById: nextReplacedById,
+            replacedByJudul: nextReplacedByJudul,
           };
+          if (activeNotifUserRef.current && knownPansolStatusRef.current) {
+            knownPansolStatusRef.current[payload.original.id] =
+              `${nextStatus}|${nextReplacedById}|${nextReplacedByJudul}`;
+            savePansolStatusMap(
+              activeNotifUserRef.current,
+              knownPansolStatusRef.current
+            );
+          }
           next.pansol = next.pansol.map((r) =>
             r.id === payload.original.id ? updatedItem : r
           );
@@ -1027,6 +1198,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         addIssueRow,
         addPansolRow,
         addCustomRow,
+        updatePansolStatus,
         saveCustomMenu,
         deleteCustomMenu,
         updateRecord,

@@ -300,6 +300,15 @@ function DashboardShell() {
     );
   }, [dataset.pansol, previewPansol]);
 
+  const replacementPansol = useMemo(() => {
+    if (!activePreviewPansol?.replacedById) return null;
+    return (
+      (dataset.pansol || []).find(
+        (p) => p.id === activePreviewPansol.replacedById
+      ) ?? null
+    );
+  }, [dataset.pansol, activePreviewPansol]);
+
   const splashStatusText =
     splashPhase === 'fading' || initialDataReady
       ? 'Dashboard siap ditampilkan...'
@@ -488,6 +497,8 @@ function DashboardShell() {
       />
       <PansolPreviewModal
         record={activePreviewPansol}
+        replacementRecord={replacementPansol}
+        onSwitchRecord={setPreviewPansol}
         onClose={() => setPreviewPansol(null)}
       />
       <EditRecordModal

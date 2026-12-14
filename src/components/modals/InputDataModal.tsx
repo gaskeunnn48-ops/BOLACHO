@@ -56,6 +56,7 @@ export function InputDataModal({
   onClose,
 }: InputDataModalProps) {
   const {
+    dataset,
     customMenus,
     addOvertimeRows,
     addBriefingRow,
@@ -106,12 +107,23 @@ export function InputDataModal({
   const [paJamUpload, setPaJamUpload] = useState(getCurrentHhMm);
   const [paCreator, setPaCreator] = useState('');
   const [paJudul, setPaJudul] = useState('');
+  const [paReplacesId, setPaReplacesId] = useState('');
   const [paPdf, setPaPdf] = useState<{
     dataUrl: string;
     fileName: string;
     mimeType: string;
     sizeLabel: string;
   } | null>(null);
+
+  const activePansolOptions = useMemo(
+    () =>
+      [...(dataset.pansol || [])]
+        .filter((p) => p.status !== 'expired')
+        .sort((a, b) =>
+          `${b.isoDate} ${b.jamUpload}`.localeCompare(`${a.isoDate} ${a.jamUpload}`)
+        ),
+    [dataset.pansol]
+  );
 
   // Custom menu input state
   const [cmDate, setCmDate] = useState(todayIso);
@@ -485,9 +497,11 @@ export function InputDataModal({
         pdfBase64: paPdf.dataUrl,
         pdfFileName: paPdf.fileName,
         pdfMimeType: paPdf.mimeType,
+        replacesPansolId: paReplacesId || undefined,
       });
       setPaCreator('');
       setPaJudul('');
+      setPaReplacesId('');
       setPaPdf(null);
       onClose();
     } finally {
@@ -1196,6 +1210,38 @@ export function InputDataModal({
                   />
                 </div>
               </div>
+
+              {activePansolOptions.length > 0 && (
+                <div>
+                  <label
+                    htmlFor="pansolReplacesSelect"
+                    className="block text-[11px] font-bold text-[#0F1F3D] mb-1"
+                  >
+                    Menggantikan Konten Lama / Expired (Opsional)
+                  </label>
+                  <select
+                    id="pansolReplacesSelect"
+                    name="pansolReplacesSelect"
+                    value={paReplacesId}
+                    onChange={(e) => setPaReplacesId(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">— Dokumen baru (tidak menggantikan konten lama) —</option>
+                    {activePansolOptions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.judul} ({item.fullDate} · {item.creator})
+                      </option>
+                    ))}
+                  </select>
+                  {paReplacesId && (
+                    <p className="mt-1 text-[10.5px] font-medium text-amber-800">
+                      Konten lama yang dipilih otomatis ditandai{' '}
+                      <strong>Expired</strong> dan diberi info bahwa dokumen sudah
+                      berubah menjadi konten baru ini.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-bold text-[#0F1F3D] mb-1">

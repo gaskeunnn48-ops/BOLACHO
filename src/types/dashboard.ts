@@ -119,6 +119,8 @@ export interface IssueRecord {
   rootCause: string;
 }
 
+export type PansolStatus = 'active' | 'expired';
+
 export interface PansolRecord {
   id: string;
   isoDate: string;
@@ -131,6 +133,9 @@ export interface PansolRecord {
   judul: string;
   pdfFileName: string;
   pdfUrl: string;
+  status?: PansolStatus;
+  replacedById?: string;
+  replacedByJudul?: string;
 }
 
 export interface DashboardDataset {
@@ -202,6 +207,7 @@ export interface AppendPansolPayload {
   pdfBase64: string;
   pdfFileName: string;
   pdfMimeType: string;
+  replacesPansolId?: string;
 }
 
 export interface AppendCustomPayload {
@@ -326,6 +332,9 @@ export interface UpdatePansolPayload {
   pdfUrl?: string;
   pdfBase64?: string;
   pdfMimeType?: string;
+  status?: PansolStatus;
+  replacedById?: string;
+  replacedByJudul?: string;
 }
 
 export interface UpdateCustomPayload {

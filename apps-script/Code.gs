@@ -1,5 +1,5 @@
 /**
- * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.5
+ * Operational Dashboard CHO FIXED — Google Apps Script Backend v2.6
  *
  * Fitur keamanan & integrasi:
  * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
@@ -10,6 +10,7 @@
  * 6. Upload foto Briefing, PDF Pansol, & file menu dinamis ke Google Drive otomatis.
  * 7. Kelola Menu Dinamis (Custom Modules) tanpa perlu ubah kode frontend atau Apps Script.
  * 8. Proteksi formula injection saat menulis teks ke Google Sheet.
+ * 9. Status Pansol (Aktif / Expired) & penanda pengganti konten (Inputer & Admin).
  *
  * Cara setup awal:
  * 1. Tempel kode ini di Extensions -> Apps Script pada Google Spreadsheet Anda.
@@ -36,7 +37,10 @@ var HEADERS_PANSOL = [
   'Nama File PDF',
   'PDF URL',
   'Waktu Input',
-  'Input Oleh'
+  'Input Oleh',
+  'Status',
+  'Digantikan ID',
+  'Digantikan Oleh'
 ];
 
 var HEADERS_OVERTIME = [
@@ -486,7 +490,7 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.5',
+        version: '2.6',
         timestamp: new Date().toISOString()
       });
     }
@@ -649,6 +653,26 @@ function doPost(e) {
       return jsonResponse({
         ok: true,
         deleted: deletedRecCount,
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'updatePansolStatus') {
+      var psAuth = verifySession(payload.token, ['input', 'admin']);
+      if (!psAuth.ok) return jsonResponse(psAuth);
+
+      lock = LockService.getScriptLock();
+      if (!lock.tryLock(15000)) {
+        return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
+      }
+
+      var ssPs = SpreadsheetApp.getActiveSpreadsheet();
+      var psResult = updatePansolStatusInSheet(ssPs, payload, psAuth.session.username);
+
+      return jsonResponse({
+        ok: psResult.updated > 0,
+        updated: psResult.updated,
+        error: psResult.updated > 0 ? undefined : 'Dokumen Pansol tidak ditemukan di Google Sheet.',
         timestamp: new Date().toISOString()
       });
     }
@@ -966,19 +990,36 @@ function appendRowsToSheets(ss, rows, actorUsername) {
       ]);
       count++;
     } else if (tipe === 'pansol') {
+      ensurePansolStatusHeaders(paSheet);
       var pdfUrl = savePansolPdf(r, recId);
+      var cleanJudul = sanitizeSheetCell(r.judul || '');
       paSheet.appendRow([
         recId,
         'pansol',
         r.tanggal || '',
         "'" + serverJamUpload,
         sanitizeSheetCell(String(r.creator || '').toUpperCase()),
-        sanitizeSheetCell(r.judul || ''),
+        cleanJudul,
         sanitizeSheetCell(r.pdfFileName || 'dokumen.pdf'),
         pdfUrl,
         nowIso,
-        actorUsername || ''
+        actorUsername || '',
+        'Aktif',
+        '',
+        ''
       ]);
+      if (r.replacesPansolId) {
+        updatePansolStatusInSheet(
+          ss,
+          {
+            id: String(r.replacesPansolId),
+            status: 'expired',
+            replacedById: recId,
+            replacedByJudul: String(r.judul || '')
+          },
+          actorUsername
+        );
+      }
       count++;
     } else if (tipe === 'custom') {
       var customMenusList = loadCustomMenus();
@@ -1380,6 +1421,7 @@ function updateRecordInSheets(ss, payload, actorUsername) {
     var paSheet = ss.getSheetByName(TAB_PANSOL);
     var paRecId = targetId || Utilities.getUuid().slice(0, 12);
     if (paSheet && paSheet.getLastRow() > 1) {
+      ensurePansolStatusHeaders(paSheet);
       var paVals = paSheet.getDataRange().getValues();
       for (var p = 1; p < paVals.length; p++) {
         var pRow = paVals[p];
@@ -1396,13 +1438,27 @@ function updateRecordInSheets(ss, payload, actorUsername) {
 
         if (pMatchId || pMatchComp) {
           paRecId = pId || paRecId;
-          var lockedJam = formatCellTime(pRow[3], ss);
+          var lockedJam = "'" + formatCellTime(pRow[3], ss);
           var nextPdfUrl = rec.pdfBase64
             ? savePansolPdf(rec, paRecId)
             : String(rec.pdfUrl || pRow[7] || '');
           var nextFileName = String(rec.pdfFileName || pRow[6] || 'dokumen.pdf');
+          var nextStatusNorm =
+            String(rec.status || '').trim().toLowerCase() === 'expired'
+              ? 'Expired'
+              : rec.status === 'active'
+              ? 'Aktif'
+              : (String(pRow[10] || '').trim().toLowerCase() === 'expired' ? 'Expired' : 'Aktif');
+          var nextReplacedById =
+            nextStatusNorm === 'Expired'
+              ? String(rec.replacedById !== undefined ? rec.replacedById : (pRow[11] || '')).trim()
+              : '';
+          var nextReplacedByJudul =
+            nextStatusNorm === 'Expired'
+              ? sanitizeSheetCell(String(rec.replacedByJudul !== undefined ? rec.replacedByJudul : (pRow[12] || '')).trim())
+              : '';
 
-          paSheet.getRange(p + 1, 1, 1, 10).setValues([[
+          paSheet.getRange(p + 1, 1, 1, 13).setValues([[
             paRecId,
             'pansol',
             rec.tanggal || '',
@@ -1412,7 +1468,10 @@ function updateRecordInSheets(ss, payload, actorUsername) {
             sanitizeSheetCell(nextFileName),
             nextPdfUrl,
             pRow[8] || nowIso,
-            actorUsername || pRow[9] || ''
+            actorUsername || pRow[9] || '',
+            nextStatusNorm,
+            nextReplacedById,
+            nextReplacedByJudul
           ]]);
           updated++;
           break;
@@ -1727,6 +1786,7 @@ function readAllDashboardData(ss) {
     for (var p = 1; p < paRows.length; p++) {
       var pr = paRows[p];
       if (!pr[2] && !pr[5]) continue;
+      var rawStatus = String(pr[10] || '').trim().toLowerCase();
       pansol.push({
         id: String(pr[0] || ('pa-' + p)),
         tanggal: formatCellDate(pr[2]),
@@ -1734,7 +1794,10 @@ function readAllDashboardData(ss) {
         creator: String(pr[4] || '').toUpperCase(),
         judul: String(pr[5] || ''),
         pdfFileName: String(pr[6] || 'dokumen.pdf'),
-        pdfUrl: String(pr[7] || '')
+        pdfUrl: String(pr[7] || ''),
+        status: rawStatus === 'expired' ? 'expired' : 'active',
+        replacedById: String(pr[11] || '').trim(),
+        replacedByJudul: String(pr[12] || '').trim()
       });
     }
   }
@@ -2561,4 +2624,75 @@ function deleteCustomMenuAction(ss, payload) {
     ok: true,
     menus: nextMenus
   };
+}
+
+// ============================================================
+// STATUS PANSOL (AKTIF / EXPIRED & PENGGANTI KONTEN)
+// ============================================================
+
+function ensurePansolStatusHeaders(paSheet) {
+  if (!paSheet) return;
+  var cols = ['Status', 'Digantikan ID', 'Digantikan Oleh'];
+  for (var i = 0; i < cols.length; i++) {
+    var cell = paSheet.getRange(1, 11 + i);
+    if (!String(cell.getValue() || '').trim()) {
+      cell.setValue(cols[i]);
+      cell.setFontWeight('bold').setBackground('#0F1F3D').setFontColor('#FFFFFF');
+    }
+  }
+}
+
+function updatePansolStatusInSheet(ss, payload, actorUsername) {
+  var targetId = String((payload && payload.id) || '').trim();
+  if (!targetId) return { updated: 0 };
+
+  var paSheet = ss.getSheetByName(TAB_PANSOL);
+  if (!paSheet || paSheet.getLastRow() <= 1) return { updated: 0 };
+
+  ensurePansolStatusHeaders(paSheet);
+
+  var paVals = paSheet.getDataRange().getValues();
+  var nextStatus =
+    String((payload && payload.status) || '').trim().toLowerCase() === 'expired'
+      ? 'Expired'
+      : 'Aktif';
+  var replacedById =
+    nextStatus === 'Expired'
+      ? String((payload && payload.replacedById) || '').trim()
+      : '';
+  var replacedByJudul =
+    nextStatus === 'Expired'
+      ? String((payload && payload.replacedByJudul) || '').trim()
+      : '';
+
+  // Jika replacedById diisi tapi replacedByJudul belum diisi, cari judul dari baris pengganti
+  if (nextStatus === 'Expired' && replacedById && !replacedByJudul) {
+    for (var k = 1; k < paVals.length; k++) {
+      if (String(paVals[k][0] || '').trim() === replacedById) {
+        replacedByJudul = String(paVals[k][5] || '').trim();
+        break;
+      }
+    }
+  }
+
+  var safeReplacedByJudul = replacedByJudul ? sanitizeSheetCell(replacedByJudul) : '';
+  var nowIso = new Date().toISOString();
+  var updated = 0;
+
+  for (var r = 1; r < paVals.length; r++) {
+    var rowId = String(paVals[r][0] || '').trim();
+    if (rowId === targetId) {
+      paSheet.getRange(r + 1, 9, 1, 5).setValues([[
+        paVals[r][8] || nowIso,
+        actorUsername || paVals[r][9] || '',
+        nextStatus,
+        replacedById,
+        safeReplacedByJudul
+      ]]);
+      updated++;
+      break;
+    }
+  }
+
+  return { updated: updated };
 }

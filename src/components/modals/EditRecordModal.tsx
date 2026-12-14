@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Clock3,
   FileText,
   FileUp,
@@ -14,10 +15,12 @@ import {
 import type {
   CustomFileUpload,
   EditTarget,
+  PansolStatus,
   ShiftCode,
   UpdateRecordPayload,
 } from '../../types/dashboard';
 import { getCustomMenuIcon } from '../../utils/customMenus';
+import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
 import { useToast } from '../../context/ToastContext';
 import { resizeImageFileToDataUrl } from '../../utils/imageResize';
@@ -42,7 +45,8 @@ export function EditRecordModal({
   onClose,
   onSubmit,
 }: EditRecordModalProps) {
-  const { customLogo } = useDashboard();
+  const { isAdmin } = useAuth();
+  const { customLogo, dataset, updatePansolStatus } = useDashboard();
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
 
@@ -79,6 +83,8 @@ export function EditRecordModal({
   const [paJamUpload, setPaJamUpload] = useState('');
   const [paCreator, setPaCreator] = useState('');
   const [paJudul, setPaJudul] = useState('');
+  const [paStatus, setPaStatus] = useState<PansolStatus>('active');
+  const [paReplacedById, setPaReplacedById] = useState('');
   const [paNewPdf, setPaNewPdf] = useState<{
     dataUrl: string;
     fileName: string;
@@ -122,6 +128,8 @@ export function EditRecordModal({
       setPaJamUpload(r.jamUpload);
       setPaCreator(r.creator);
       setPaJudul(r.judul);
+      setPaStatus(r.status === 'expired' ? 'expired' : 'active');
+      setPaReplacedById(r.replacedById || '');
       setPaNewPdf(null);
     } else {
       const r = target.record;
@@ -130,6 +138,20 @@ export function EditRecordModal({
       setCmNewFiles({});
     }
   }, [target]);
+
+  const otherPansolCandidates = useMemo(() => {
+    if (!target || target.tipe !== 'pansol') return [];
+    return [...(dataset.pansol || [])]
+      .filter((p) => p.id !== target.record.id)
+      .sort((a, b) => {
+        const aExp = a.status === 'expired' ? 1 : 0;
+        const bExp = b.status === 'expired' ? 1 : 0;
+        if (aExp !== bExp) return aExp - bExp;
+        return `${b.isoDate} ${b.jamUpload}`.localeCompare(
+          `${a.isoDate} ${a.jamUpload}`
+        );
+      });
+  }, [dataset.pansol, target]);
 
   if (!target) return null;
 
@@ -304,24 +326,48 @@ export function EditRecordModal({
           },
         });
       } else if (target.tipe === 'pansol') {
-        if (!paDate || !paCreator.trim() || !paJudul.trim()) {
-          showToast('Tgl Upload, Creator, dan Judul Pansol wajib diisi.', 'error');
-          return;
+        const selectedRepl = otherPansolCandidates.find(
+          (p) => p.id === paReplacedById
+        );
+        const resolvedReplacedById =
+          paStatus === 'expired' ? paReplacedById.trim() : '';
+        const resolvedReplacedByJudul =
+          paStatus === 'expired'
+            ? selectedRepl?.judul ||
+              (paReplacedById === target.record.replacedById
+                ? target.record.replacedByJudul || ''
+                : '')
+            : '';
+
+        if (!isAdmin) {
+          await updatePansolStatus(target.record, {
+            status: paStatus,
+            replacedById: resolvedReplacedById,
+            replacedByJudul: resolvedReplacedByJudul,
+          });
+        } else {
+          if (!paDate || !paCreator.trim() || !paJudul.trim()) {
+            showToast('Tgl Upload, Creator, dan Judul Pansol wajib diisi.', 'error');
+            return;
+          }
+          await onSubmit({
+            tipe: 'pansol',
+            original: target.record,
+            updated: {
+              tanggal: paDate,
+              jamUpload: target.record.jamUpload,
+              creator: paCreator.trim().toUpperCase(),
+              judul: paJudul.trim(),
+              pdfFileName: paNewPdf?.fileName || target.record.pdfFileName,
+              pdfUrl: target.record.pdfUrl,
+              pdfBase64: paNewPdf?.dataUrl,
+              pdfMimeType: paNewPdf?.mimeType,
+              status: paStatus,
+              replacedById: resolvedReplacedById,
+              replacedByJudul: resolvedReplacedByJudul,
+            },
+          });
         }
-        await onSubmit({
-          tipe: 'pansol',
-          original: target.record,
-          updated: {
-            tanggal: paDate,
-            jamUpload: target.record.jamUpload,
-            creator: paCreator.trim().toUpperCase(),
-            judul: paJudul.trim(),
-            pdfFileName: paNewPdf?.fileName || target.record.pdfFileName,
-            pdfUrl: target.record.pdfUrl,
-            pdfBase64: paNewPdf?.dataUrl,
-            pdfMimeType: paNewPdf?.mimeType,
-          },
-        });
       } else {
         if (!cmDate) {
           showToast('Tanggal wajib diisi.', 'error');
@@ -668,68 +714,142 @@ export function EditRecordModal({
 
           {target.tipe === 'pansol' && (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#0F1F3D] mb-1">Tgl Upload</label>
-                  <input
-                    type="date"
-                    value={paDate}
-                    onChange={(e) => setPaDate(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#0F1F3D] mb-1">Jam Upload (terkunci)</label>
-                  <div className="relative">
-                    <Lock className="w-3.5 h-3.5 text-[#1D4ED8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      readOnly
-                      value={`${paJamUpload} WIB`}
-                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DCE6F5] bg-[#EEF3FA] font-bold text-slate-600 cursor-not-allowed"
-                    />
+              {isAdmin ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">Tgl Upload</label>
+                      <input
+                        type="date"
+                        value={paDate}
+                        onChange={(e) => setPaDate(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">Jam Upload (terkunci)</label>
+                      <div className="relative">
+                        <Lock className="w-3.5 h-3.5 text-[#1D4ED8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          readOnly
+                          value={`${paJamUpload} WIB`}
+                          className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DCE6F5] bg-[#EEF3FA] font-bold text-slate-600 cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">Creator</label>
+                      <input
+                        type="text"
+                        value={paCreator}
+                        onChange={(e) => setPaCreator(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white uppercase focus:border-[#3B82F6] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[#0F1F3D] mb-1">Judul Pansol</label>
+                      <input
+                        type="text"
+                        value={paJudul}
+                        onChange={(e) => setPaJudul(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F1F3D] mb-1">
+                      File PDF ({paNewPdf?.fileName || target.record.pdfFileName})
+                    </label>
+                    <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EDF4FE] text-[#1D4ED8] font-semibold cursor-pointer transition">
+                      <FileUp className="w-4 h-4" />
+                      <span>{paNewPdf ? `PDF baru: ${paNewPdf.fileName}` : 'Ganti file PDF (opsional)'}</span>
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        onChange={handlePansolPdfChange}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </>
+              ) : (
+                <div className="p-3 rounded-2xl bg-[#F8FBFF] border border-[#DCE6F5] space-y-1.5">
+                  <div className="text-[10.5px] font-extrabold uppercase tracking-wide text-[#1D4ED8]">
+                    Ringkasan Dokumen (Mode Inputer)
+                  </div>
+                  <div className="font-extrabold text-sm text-[#0F1F3D]">
+                    {target.record.judul}
+                  </div>
+                  <div className="text-[11px] text-slate-600">
+                    {target.record.fullDate} • {target.record.jamUpload} WIB • Creator:{' '}
+                    <strong className="text-[#0F1F3D]">{target.record.creator}</strong>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    File: {target.record.pdfFileName}
                   </div>
                 </div>
-              </div>
+              )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#0F1F3D] mb-1">Creator</label>
-                  <input
-                    type="text"
-                    value={paCreator}
-                    onChange={(e) => setPaCreator(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white uppercase focus:border-[#3B82F6] focus:outline-none"
-                  />
+              {/* Status Aktif / Expired & Pengganti Konten (Bisa diakses Admin & Inputer) */}
+              <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-amber-950">
+                  <ArrowRightLeft className="w-4 h-4 text-amber-700" />
+                  <span>Status Masa Berlaku &amp; Pengganti Konten</span>
                 </div>
-                <div>
-                  <label className="block font-bold text-[#0F1F3D] mb-1">Judul Pansol</label>
-                  <input
-                    type="text"
-                    value={paJudul}
-                    onChange={(e) => setPaJudul(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white focus:border-[#3B82F6] focus:outline-none"
-                  />
-                </div>
-              </div>
 
-              <div>
-                <label className="block font-bold text-[#0F1F3D] mb-1">
-                  File PDF ({paNewPdf?.fileName || target.record.pdfFileName})
-                </label>
-                <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EDF4FE] text-[#1D4ED8] font-semibold cursor-pointer transition">
-                  <FileUp className="w-4 h-4" />
-                  <span>{paNewPdf ? `PDF baru: ${paNewPdf.fileName}` : 'Ganti file PDF (opsional)'}</span>
-                  <input
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    onChange={handlePansolPdfChange}
-                    className="hidden"
-                  />
-                </label>
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">
+                    Status Dokumen Pansol
+                  </label>
+                  <select
+                    value={paStatus}
+                    onChange={(e) => {
+                      const next = e.target.value as PansolStatus;
+                      setPaStatus(next);
+                      if (next === 'active') setPaReplacedById('');
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-semibold focus:border-[#3B82F6] focus:outline-none"
+                  >
+                    <option value="active">Aktif (Masih Berlaku)</option>
+                    <option value="expired">Konten Expired (Sudah Tidak Berlaku)</option>
+                  </select>
+                </div>
+
+                {paStatus === 'expired' && (
+                  <div>
+                    <label className="block font-bold text-[#0F1F3D] mb-1">
+                      Digantikan Oleh Konten Terbaru (Opsional)
+                    </label>
+                    <select
+                      value={paReplacedById}
+                      onChange={(e) => setPaReplacedById(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white focus:border-[#3B82F6] focus:outline-none"
+                    >
+                      <option value="">
+                        — Tandai Expired saja (belum ada pengganti) —
+                      </option>
+                      {otherPansolCandidates.map((cand) => (
+                        <option key={cand.id} value={cand.id}>
+                          {cand.judul} ({cand.fullDate} · {cand.creator}
+                          {cand.status === 'expired' ? ' · Expired' : ''})
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1.5 text-[11px] text-amber-900 leading-relaxed">
+                      Semua user akan melihat tanda <strong>EXPIRED</strong> dan
+                      pemberitahuan bahwa konten ini sudah berubah / terupdate ke
+                      dokumen pengganti tersebut.
+                    </p>
+                  </div>
+                )}
               </div>
             </>
           )}

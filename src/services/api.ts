@@ -16,6 +16,7 @@ import type {
   ManagedUser,
   OvertimeRecord,
   PansolRecord,
+  PansolStatus,
   UpdateRecordPayload,
   UpsertUserPayload,
   UserRole,
@@ -93,6 +94,9 @@ interface RawGasPansol {
   judul?: string;
   pdfFileName?: string;
   pdfUrl?: string;
+  status?: string;
+  replacedById?: string;
+  replacedByJudul?: string;
 }
 
 interface RawGasCustomRecord {
@@ -274,6 +278,14 @@ function hydrateGasDataset(raw: {
       judul: String(item.judul || ''),
       pdfFileName: String(item.pdfFileName || 'dokumen.pdf'),
       pdfUrl: item.pdfUrl ? String(item.pdfUrl) : '',
+      status:
+        String(item.status || '').trim().toLowerCase() === 'expired'
+          ? 'expired'
+          : 'active',
+      replacedById: item.replacedById ? String(item.replacedById).trim() : '',
+      replacedByJudul: item.replacedByJudul
+        ? String(item.replacedByJudul).trim()
+        : '',
     });
   });
 
@@ -697,9 +709,36 @@ export interface CustomMenuMutationResponse {
 function translateLegacyAppsScriptError(errorMsg?: string): string | undefined {
   if (!errorMsg) return errorMsg;
   if (errorMsg.includes('Action POST tidak dikenal')) {
-    return 'Backend Google Apps Script belum mendukung Kelola Menu Dinamis (butuh Code.gs v2.4). Silakan salin Code.gs terbaru ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.';
+    return 'Backend Google Apps Script belum versi terbaru (butuh Code.gs v2.6). Silakan salin Code.gs terbaru ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.';
   }
   return errorMsg;
+}
+
+export async function updatePansolStatusApi(
+  config: AppConfig,
+  token: string,
+  payload: {
+    id: string;
+    status: PansolStatus;
+    replacedById?: string;
+    replacedByJudul?: string;
+  }
+): Promise<{ ok: boolean; updated?: number; error?: string }> {
+  const res = await postGasJson<{ ok: boolean; updated?: number; error?: string }>(
+    config.webhookUrl,
+    {
+      action: 'updatePansolStatus',
+      token,
+      id: payload.id,
+      status: payload.status,
+      replacedById: payload.replacedById || '',
+      replacedByJudul: payload.replacedByJudul || '',
+    }
+  );
+  return {
+    ...res,
+    error: translateLegacyAppsScriptError(res.error),
+  };
 }
 
 export async function saveCustomMenuApi(
