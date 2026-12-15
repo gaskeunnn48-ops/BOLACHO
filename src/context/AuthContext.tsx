@@ -160,12 +160,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(
     async (config?: AppConfig) => {
-      if (session?.mode === 'live-gas' && config?.webhookUrl) {
-        await logoutLiveApi(config, session.token);
-      }
+      const tokenToRevoke =
+        session?.mode === 'live-gas' ? session.token : '';
       saveSession(null);
       setSession(null);
       showToast('Anda telah keluar dari dashboard.', 'info');
+      if (tokenToRevoke && config?.webhookUrl) {
+        void logoutLiveApi(config, tokenToRevoke);
+      }
     },
     [session, showToast]
   );

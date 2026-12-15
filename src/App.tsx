@@ -103,24 +103,32 @@ function DashboardShell() {
       username: session.username,
       roleLabel: ROLE_LABELS[session.role],
     });
+    setInputModalOpen(false);
+    setConfigModalOpen(false);
+    setUsersModalOpen(false);
+    setMenuManagerOpen(false);
+    setGithubModalOpen(false);
     setLogoutPhase('exiting');
 
     const t1 = window.setTimeout(() => {
+      setAuthStep('login');
       void logout(config);
-      setAuthStep('portal');
-      setLogoutPhase('done');
-    }, 420);
+    }, 260);
 
     const t2 = window.setTimeout(() => {
-      setLogoutPhase('fading');
-    }, 900);
+      setLogoutPhase('done');
+    }, 650);
 
     const t3 = window.setTimeout(() => {
+      setLogoutPhase('fading');
+    }, 950);
+
+    const t4 = window.setTimeout(() => {
       setLogoutPhase('hidden');
       setLogoutSnapshot(null);
-    }, 1240);
+    }, 1280);
 
-    logoutTimersRef.current = [t1, t2, t3];
+    logoutTimersRef.current = [t1, t2, t3, t4];
   }, [session, logoutPhase, logout, config]);
 
   useEffect(() => {
