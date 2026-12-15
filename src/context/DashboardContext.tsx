@@ -139,6 +139,8 @@ function toOvertimeRecord(row: AppendOvertimePayload): OvertimeRecord {
     durasi: row.durasi,
     reasonCategory: row.reasonCategory,
     reasonDetail: row.reasonDetail,
+    createdAt: new Date().toISOString(),
+    rowOrder: Date.now(),
   };
 }
 
@@ -155,6 +157,8 @@ function toBriefingRecord(row: AppendBriefingPayload): BriefingRecord {
     materi: row.materi,
     pic: row.pic.trim().toUpperCase(),
     fotoUrl: row.fotoBase64 || undefined,
+    createdAt: new Date().toISOString(),
+    rowOrder: Date.now(),
   };
 }
 
@@ -171,6 +175,8 @@ function toIssueRecord(row: AppendIssuePayload): IssueRecord {
     jamMulai: row.jamMulai,
     downtime: row.downtime,
     rootCause: row.rootCause,
+    createdAt: new Date().toISOString(),
+    rowOrder: Date.now(),
   };
 }
 
@@ -191,6 +197,8 @@ function toPansolRecord(row: AppendPansolPayload): PansolRecord {
     status: 'active',
     replacedById: '',
     replacedByJudul: '',
+    createdAt: new Date().toISOString(),
+    rowOrder: Date.now(),
   };
 }
 
@@ -214,6 +222,8 @@ function toCustomRecord(row: AppendCustomPayload): CustomRecord {
     fullDate: formatFullDate(dt),
     periodKey: formatPeriodKey(dt),
     values: mergedValues,
+    createdAt: new Date().toISOString(),
+    rowOrder: Date.now(),
   };
 }
 

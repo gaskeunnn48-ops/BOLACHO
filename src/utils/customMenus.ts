@@ -271,7 +271,7 @@ export function getDriveImageDisplayUrl(url: string): string {
   if (url.startsWith('data:')) return sanitizeSafeUrl(url);
   const id = extractGoogleDriveFileId(url);
   if (id) {
-    return sanitizeSafeUrl(`https://drive.google.com/uc?export=view&id=${id}`);
+    return sanitizeSafeUrl(`https://drive.google.com/thumbnail?id=${id}&sz=w1600`);
   }
   return sanitizeSafeUrl(url);
 }

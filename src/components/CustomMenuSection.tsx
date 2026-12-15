@@ -19,7 +19,11 @@ import {
   getCustomMenuIcon,
   getDriveFileDownloadUrl,
 } from '../utils/customMenus';
-import { formatDateKey, parseFlexibleDate } from '../utils/dates';
+import {
+  compareRecordsNewestFirst,
+  formatDateKey,
+  parseFlexibleDate,
+} from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
 import type { CustomFilePreviewTarget } from './modals/CustomFilePreviewModal';
 import {
@@ -89,12 +93,7 @@ export function CustomMenuSection({
   }, [periodRecords, breakdownField]);
 
   const sortedRecords = useMemo(
-    () =>
-      [...periodRecords].sort((a, b) => {
-        const cmpDate = b.isoDate.localeCompare(a.isoDate);
-        if (cmpDate !== 0) return cmpDate;
-        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
-      }),
+    () => [...periodRecords].sort(compareRecordsNewestFirst),
     [periodRecords]
   );
 

@@ -1,5 +1,5 @@
 /**
- * Operational Dashboard CHO FIXED & MOBILE — Google Apps Script Backend v2.7
+ * Operational Dashboard CHO FIXED & MOBILE — Google Apps Script Backend v2.8
  *
  * Fitur keamanan & integrasi:
  * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
@@ -49,6 +49,8 @@ function getUnitTabs(rawUnit) {
       pansol: 'Pansol Mobile',
       allData: 'ALL DATA Mobile',
       customMenusProp: 'CUSTOM_MENUS_MOBILE_JSON',
+      briefingFolderProp: 'BRIEFING_PHOTO_MOBILE_FOLDER_ID',
+      briefingFolderName: 'BOLA - Briefing Foto Mobile',
       pansolFolderProp: 'PANSOL_PDF_MOBILE_FOLDER_ID',
       pansolFolderName: 'BOLA - Pansol PDF Mobile',
       customFolderProp: 'CUSTOM_FILES_MOBILE_FOLDER_ID',
@@ -63,6 +65,8 @@ function getUnitTabs(rawUnit) {
     pansol: TAB_PANSOL,
     allData: TAB_ALL_DATA,
     customMenusProp: 'CUSTOM_MENUS_JSON',
+    briefingFolderProp: 'BRIEFING_PHOTO_FOLDER_ID',
+    briefingFolderName: 'BOLA - Briefing Foto',
     pansolFolderProp: 'PANSOL_PDF_FOLDER_ID',
     pansolFolderName: 'BOLA - Pansol PDF',
     customFolderProp: 'CUSTOM_FILES_FOLDER_ID',
@@ -571,7 +575,7 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.7',
+        version: '2.8',
         timestamp: new Date().toISOString()
       });
     }
@@ -867,7 +871,26 @@ function doPost(e) {
   }
 }
 
-function saveBriefingPhoto(row, recordId) {
+function getOrCreateBriefingFolder(rawUnit) {
+  var tabs = getUnitTabs(rawUnit);
+  var props = PropertiesService.getScriptProperties();
+  var folderId = props.getProperty(tabs.briefingFolderProp);
+  if (folderId) {
+    try {
+      return DriveApp.getFolderById(folderId);
+    } catch (e) {
+      // Folder lama tidak ditemukan, buat baru
+    }
+  }
+  var existing = DriveApp.getFoldersByName(tabs.briefingFolderName);
+  var folder = existing.hasNext()
+    ? existing.next()
+    : DriveApp.createFolder(tabs.briefingFolderName);
+  props.setProperty(tabs.briefingFolderProp, folder.getId());
+  return folder;
+}
+
+function saveBriefingPhoto(row, recordId, rawUnit) {
   if (!row || !row.fotoBase64) return '';
   var base64Data = String(row.fotoBase64);
   var mimeType = String(row.fotoMimeType || 'image/jpeg');
@@ -877,21 +900,18 @@ function saveBriefingPhoto(row, recordId) {
     base64Data = base64Data.split('base64,')[1];
   }
 
-  var folderId = PropertiesService.getScriptProperties().getProperty('BRIEFING_PHOTO_FOLDER_ID');
-  if (folderId) {
-    try {
-      var folder = DriveApp.getFolderById(folderId);
-      var bytes = Utilities.base64Decode(base64Data);
-      var blob = Utilities.newBlob(bytes, mimeType, recordId + '_' + fileName);
-      var file = folder.createFile(blob);
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-      return 'https://drive.google.com/uc?export=view&id=' + file.getId();
-    } catch (driveErr) {
-      Logger.log('Gagal simpan ke Drive, fallback ke data URL: ' + driveErr);
-    }
+  try {
+    var folder = getOrCreateBriefingFolder(rawUnit);
+    var bytes = Utilities.base64Decode(base64Data);
+    var blob = Utilities.newBlob(bytes, mimeType, recordId + '_' + fileName);
+    var file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return 'https://drive.google.com/file/d/' + file.getId() + '/view';
+  } catch (driveErr) {
+    Logger.log('Gagal simpan ke Drive, fallback ke data URL: ' + driveErr);
   }
 
-  // Fallback aman jika folder Drive belum dikonfigurasi (dibatasi <= 45.000 char batas sel)
+  // Fallback aman jika Drive tidak dapat diakses (dibatasi <= 45.000 char batas sel)
   var fullDataUrl = 'data:' + mimeType + ';base64,' + base64Data;
   if (fullDataUrl.length <= 45000) {
     return fullDataUrl;
@@ -1043,7 +1063,7 @@ function appendRowsToSheets(ss, rows, actorUsername, rawUnit) {
       ]);
       count++;
     } else if (tipe === 'briefing') {
-      var fotoUrl = saveBriefingPhoto(r, recId);
+      var fotoUrl = saveBriefingPhoto(r, recId, tabs.unit);
       var safeBrKat = sanitizeSheetCell(r.kategori || 'Lain Lain');
       var safeBrMateri = sanitizeSheetCell(r.materi || '');
       var safeBrPic = sanitizeSheetCell(String(r.pic || '').toUpperCase());
@@ -1186,6 +1206,13 @@ function normalizeStr(val) {
 function formatCellDate(val) {
   if (val instanceof Date && !isNaN(val.getTime())) {
     return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return String(val || '').trim();
+}
+
+function formatCellTimestamp(val) {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return val.toISOString();
   }
   return String(val || '').trim();
 }
@@ -1367,7 +1394,7 @@ function updateRecordInSheets(ss, payload, actorUsername, rawUnit) {
     var brRecId = targetId || Utilities.getUuid().slice(0, 12);
     var finalFotoUrl = '';
     if (rec.fotoBase64) {
-      finalFotoUrl = saveBriefingPhoto(rec, brRecId);
+      finalFotoUrl = saveBriefingPhoto(rec, brRecId, tabs.unit);
     } else if (rec.clearPhoto) {
       finalFotoUrl = '';
     } else {
@@ -1855,7 +1882,8 @@ function readAllDashboardData(ss, rawUnit) {
         shiftTime: String(r[5] || ''),
         durasi: Number(r[6]) || 0,
         reasonCategory: String(r[7] || 'Lain Lain'),
-        reasonDetail: String(r[8] || '')
+        reasonDetail: String(r[8] || ''),
+        createdAt: formatCellTimestamp(r[9])
       });
     }
   }
@@ -1872,7 +1900,8 @@ function readAllDashboardData(ss, rawUnit) {
         kategori: String(b[3] || 'Lain Lain'),
         materi: String(b[4] || ''),
         pic: String(b[5] || '').toUpperCase(),
-        fotoUrl: String(b[6] || '')
+        fotoUrl: String(b[6] || ''),
+        createdAt: formatCellTimestamp(b[7])
       });
     }
   }
@@ -1891,7 +1920,8 @@ function readAllDashboardData(ss, rawUnit) {
         aplikasi: String(g[3] || '').toUpperCase(),
         jamMulai: formatCellTime(g[4], ss, isDisp[k] ? isDisp[k][4] : ''),
         downtime: parseInt(g[5], 10) || 0,
-        rootCause: String(g[6] || '')
+        rootCause: String(g[6] || ''),
+        createdAt: formatCellTimestamp(g[7])
       });
     }
   }
@@ -1915,7 +1945,8 @@ function readAllDashboardData(ss, rawUnit) {
         pdfUrl: String(pr[7] || ''),
         status: rawStatus === 'expired' ? 'expired' : 'active',
         replacedById: String(pr[11] || '').trim(),
-        replacedByJudul: String(pr[12] || '').trim()
+        replacedByJudul: String(pr[12] || '').trim(),
+        createdAt: formatCellTimestamp(pr[8])
       });
     }
   }

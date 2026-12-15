@@ -73,6 +73,7 @@ export interface CustomRecord {
   values: Record<string, string>;
   createdAt?: string;
   createdBy?: string;
+  rowOrder?: number;
 }
 
 export interface CustomFileUpload {
@@ -94,6 +95,8 @@ export interface OvertimeRecord {
   durasi: number;
   reasonCategory: string;
   reasonDetail: string;
+  createdAt?: string;
+  rowOrder?: number;
 }
 
 export interface BriefingRecord {
@@ -107,6 +110,8 @@ export interface BriefingRecord {
   materi: string;
   pic: string; // UPPERCASE
   fotoUrl?: string;
+  createdAt?: string;
+  rowOrder?: number;
 }
 
 export interface IssueRecord {
@@ -120,6 +125,8 @@ export interface IssueRecord {
   jamMulai: string; // HH:MM
   downtime: number; // minutes
   rootCause: string;
+  createdAt?: string;
+  rowOrder?: number;
 }
 
 export type PansolStatus = 'active' | 'expired';
@@ -139,6 +146,8 @@ export interface PansolRecord {
   status?: PansolStatus;
   replacedById?: string;
   replacedByJudul?: string;
+  createdAt?: string;
+  rowOrder?: number;
 }
 
 export interface DashboardDataset {

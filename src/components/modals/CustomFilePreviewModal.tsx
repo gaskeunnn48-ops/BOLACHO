@@ -278,6 +278,7 @@ export function CustomFilePreviewModal({
               <img
                 src={imageSrc}
                 alt={target.fieldLabel}
+                referrerPolicy="no-referrer"
                 className="max-w-full max-h-[75vh] object-contain rounded-xl shadow-md bg-white"
               />
             </div>

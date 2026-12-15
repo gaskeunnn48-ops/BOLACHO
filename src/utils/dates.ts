@@ -223,3 +223,51 @@ export function normalizeTimeHhMm(raw: unknown, fallback = '00:00'): string {
   return fallback;
 }
 
+export interface SortableRecordLike {
+  isoDate: string;
+  createdAt?: string;
+  rowOrder?: number;
+  jamUpload?: string;
+}
+
+function parseTimestampMs(raw?: string): number | null {
+  const txt = String(raw || '').trim();
+  if (!txt) return null;
+  const ms = Date.parse(txt);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Mengurutkan record dari tanggal terbaru ke terlama.
+ * Pada tanggal yang sama, record dengan jamUpload / Waktu Input (createdAt) /
+ * urutan baris (rowOrder) paling baru berada di posisi teratas.
+ */
+export function compareRecordsNewestFirst(
+  a: SortableRecordLike,
+  b: SortableRecordLike
+): number {
+  const dateCmp = b.isoDate.localeCompare(a.isoDate);
+  if (dateCmp !== 0) return dateCmp;
+
+  if (a.jamUpload || b.jamUpload) {
+    const timeCmp = String(b.jamUpload || '').localeCompare(
+      String(a.jamUpload || '')
+    );
+    if (timeCmp !== 0) return timeCmp;
+  }
+
+  const aTs = parseTimestampMs(a.createdAt);
+  const bTs = parseTimestampMs(b.createdAt);
+  if (aTs !== null && bTs !== null && aTs !== bTs) {
+    return bTs - aTs;
+  }
+  if (a.createdAt || b.createdAt) {
+    const strCmp = String(b.createdAt || '').localeCompare(
+      String(a.createdAt || '')
+    );
+    if (strCmp !== 0) return strCmp;
+  }
+
+  return (b.rowOrder ?? -1) - (a.rowOrder ?? -1);
+}
+

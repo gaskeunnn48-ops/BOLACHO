@@ -5,7 +5,12 @@ import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
 import type { IssueRecord } from '../types/dashboard';
 import { computeDowntimeByApp, filterDatasetByPeriod } from '../utils/analytics';
-import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
+import {
+  compareRecordsNewestFirst,
+  formatDateKey,
+  formatDayNameId,
+  parseFlexibleDate,
+} from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
 import { UNIT_META } from '../utils/units';
 import { DowntimeBarChart } from './charts/DowntimeBarChart';
@@ -66,7 +71,7 @@ export function IssuesSection({
           i.fullDate.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => b.isoDate.localeCompare(a.isoDate));
+      .sort(compareRecordsNewestFirst);
   }, [periodIssues, searchQuery]);
 
   const pagination = useMemo(

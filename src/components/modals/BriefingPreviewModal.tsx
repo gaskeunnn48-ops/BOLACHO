@@ -1,5 +1,7 @@
-import { Calendar, Image as ImageIcon, User, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Calendar, ExternalLink, Image as ImageIcon, User, X } from 'lucide-react';
 import type { BriefingRecord } from '../../types/dashboard';
+import { getDriveImageDisplayUrl } from '../../utils/customMenus';
 import { formatDayNameId } from '../../utils/dates';
 import { sanitizeSafeUrl } from '../../utils/security';
 
@@ -12,7 +14,19 @@ export function BriefingPreviewModal({
   record,
   onClose,
 }: BriefingPreviewModalProps) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [record?.id, record?.fotoUrl]);
+
   if (!record) return null;
+
+  const displayPhotoUrl = record.fotoUrl
+    ? getDriveImageDisplayUrl(record.fotoUrl)
+    : '';
+  const safeOriginalUrl = record.fotoUrl ? sanitizeSafeUrl(record.fotoUrl) : '';
+  const isRemoteHttpUrl = safeOriginalUrl.startsWith('https://');
 
   return (
     <div className="fixed inset-0 z-50 bg-[#091836]/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
@@ -57,18 +71,50 @@ export function BriefingPreviewModal({
             </p>
           </div>
 
-          {record.fotoUrl && sanitizeSafeUrl(record.fotoUrl) ? (
+          {displayPhotoUrl ? (
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#1D4ED8]">
-                <ImageIcon className="w-3 h-3" />
-                Lampiran Foto Briefing
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#1D4ED8]">
+                  <ImageIcon className="w-3 h-3" />
+                  Lampiran Foto Briefing
+                </div>
+                {isRemoteHttpUrl && (
+                  <a
+                    href={safeOriginalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#1D4ED8] hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Buka ukuran penuh
+                  </a>
+                )}
               </div>
               <div className="rounded-xl overflow-hidden border border-[#DCE6F5] bg-[#EDF4FE] p-2">
-                <img
-                  src={sanitizeSafeUrl(record.fotoUrl)}
-                  alt={`Foto Briefing ${record.fullDate}`}
-                  className="w-full max-h-72 object-contain mx-auto rounded-lg"
-                />
+                {!imgError ? (
+                  <img
+                    src={displayPhotoUrl}
+                    alt={`Foto Briefing ${record.fullDate}`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setImgError(true)}
+                    className="w-full max-h-72 object-contain mx-auto rounded-lg"
+                  />
+                ) : (
+                  <div className="p-4 text-center text-xs text-slate-500 space-y-2">
+                    <p>Gambar tidak dapat dimuat langsung di browser.</p>
+                    {isRemoteHttpUrl && (
+                      <a
+                        href={safeOriginalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white border border-[#D5E1F2] text-[#1D4ED8] font-bold hover:bg-[#F8FBFF]"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Buka di Google Drive
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ) : (

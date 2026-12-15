@@ -4,6 +4,7 @@ import {
   buildCustomMenuExcelData,
   getDriveFileDownloadUrl,
   getDriveFilePreviewUrl,
+  getDriveImageDisplayUrl,
   sanitizeCustomSheetName,
   slugifyMenuKey,
   validateCustomMenuDraft,
@@ -88,10 +89,13 @@ describe('customMenus helpers', () => {
     expect(ok.normalized?.fields[0].options).toEqual(['OK', 'Temuan']);
   });
 
-  it('converts Google Drive links for preview and download', () => {
+  it('converts Google Drive links for preview, thumbnail image, and download', () => {
     const viewUrl = 'https://drive.google.com/file/d/ABC123xyz/view';
     expect(getDriveFilePreviewUrl(viewUrl)).toBe(
       'https://drive.google.com/file/d/ABC123xyz/preview'
+    );
+    expect(getDriveImageDisplayUrl(viewUrl)).toBe(
+      'https://drive.google.com/thumbnail?id=ABC123xyz&sz=w1600'
     );
     expect(getDriveFileDownloadUrl(viewUrl)).toBe(
       'https://drive.google.com/uc?export=download&id=ABC123xyz'

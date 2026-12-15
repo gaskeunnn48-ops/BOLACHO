@@ -13,6 +13,7 @@ import {
   filterDatasetByPeriod,
 } from '../utils/analytics';
 import {
+  compareRecordsNewestFirst,
   formatDateKey,
   formatDayNameId,
   formatHoursId,
@@ -88,7 +89,7 @@ export function OvertimeSection({
           r.reasonDetail.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => b.isoDate.localeCompare(a.isoDate));
+      .sort(compareRecordsNewestFirst);
   }, [periodRecords, selectedDate, searchQuery]);
 
   const pagination = useMemo(

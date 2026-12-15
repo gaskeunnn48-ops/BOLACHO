@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeTimeHhMm } from '../dates';
+import { compareRecordsNewestFirst, normalizeTimeHhMm } from '../dates';
 
 describe('normalizeTimeHhMm', () => {
   it('extracts HH:mm from Google Sheets 1899 GMT+0642 Indochina Date strings', () => {
@@ -22,5 +22,25 @@ describe('normalizeTimeHhMm', () => {
     expect(normalizeTimeHhMm('')).toBe('00:00');
     expect(normalizeTimeHhMm(null, '')).toBe('');
     expect(normalizeTimeHhMm('not-a-time', '00:00')).toBe('00:00');
+  });
+});
+
+describe('compareRecordsNewestFirst', () => {
+  it('places latest createdAt on top when isoDate is the same', () => {
+    const items = [
+      { id: 'first', isoDate: '2026-12-15', createdAt: '2026-12-15T08:00:00.000Z', rowOrder: 0 },
+      { id: 'second', isoDate: '2026-12-15', createdAt: '2026-12-15T12:30:00.000Z', rowOrder: 1 },
+    ];
+    const sorted = [...items].sort(compareRecordsNewestFirst);
+    expect(sorted.map((i) => i.id)).toEqual(['second', 'first']);
+  });
+
+  it('falls back to higher rowOrder on the same date when createdAt is missing', () => {
+    const items = [
+      { id: 'older-row', isoDate: '2026-12-15', rowOrder: 3 },
+      { id: 'newer-row', isoDate: '2026-12-15', rowOrder: 8 },
+    ];
+    const sorted = [...items].sort(compareRecordsNewestFirst);
+    expect(sorted.map((i) => i.id)).toEqual(['newer-row', 'older-row']);
   });
 });

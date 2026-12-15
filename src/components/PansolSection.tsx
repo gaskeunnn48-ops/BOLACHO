@@ -17,7 +17,12 @@ import { useDashboard } from '../context/DashboardContext';
 import { useToast } from '../context/ToastContext';
 import type { PansolRecord } from '../types/dashboard';
 import { filterDatasetByPeriod } from '../utils/analytics';
-import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
+import {
+  compareRecordsNewestFirst,
+  formatDateKey,
+  formatDayNameId,
+  parseFlexibleDate,
+} from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
 import { sanitizeSafeUrl } from '../utils/security';
 import { UNIT_META } from '../utils/units';
@@ -119,9 +124,7 @@ export function PansolSection({
           const aExp = a.status === 'expired' ? 1 : 0;
           const bExp = b.status === 'expired' ? 1 : 0;
           if (aExp !== bExp) return aExp - bExp;
-          return `${b.isoDate} ${b.jamUpload}`.localeCompare(
-            `${a.isoDate} ${a.jamUpload}`
-          );
+          return compareRecordsNewestFirst(a, b);
         })
         .slice(0, 4),
     [periodPansol]
@@ -142,9 +145,7 @@ export function PansolSection({
           (p.replacedByJudul || '').toLowerCase().includes(q)
         );
       })
-      .sort((a, b) =>
-        `${b.isoDate} ${b.jamUpload}`.localeCompare(`${a.isoDate} ${a.jamUpload}`)
-      );
+      .sort(compareRecordsNewestFirst);
   }, [periodPansol, searchQuery, statusFilter]);
 
   const pagination = useMemo(

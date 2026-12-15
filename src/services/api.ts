@@ -69,6 +69,7 @@ interface RawGasOvertime {
   durasi?: number | string;
   reasonCategory?: string;
   reasonDetail?: string;
+  createdAt?: string;
 }
 
 interface RawGasBriefing {
@@ -78,6 +79,7 @@ interface RawGasBriefing {
   materi?: string;
   pic?: string;
   fotoUrl?: string;
+  createdAt?: string;
 }
 
 interface RawGasIssue {
@@ -87,6 +89,7 @@ interface RawGasIssue {
   jamMulai?: string;
   downtime?: number | string;
   rootCause?: string;
+  createdAt?: string;
 }
 
 interface RawGasPansol {
@@ -100,6 +103,7 @@ interface RawGasPansol {
   status?: string;
   replacedById?: string;
   replacedByJudul?: string;
+  createdAt?: string;
 }
 
 interface RawGasCustomRecord {
@@ -228,6 +232,8 @@ function hydrateGasDataset(raw: {
       durasi,
       reasonCategory: String(item.reasonCategory || 'Lain Lain'),
       reasonDetail: String(item.reasonDetail || ''),
+      createdAt: item.createdAt ? String(item.createdAt) : undefined,
+      rowOrder: idx,
     });
   });
 
@@ -246,6 +252,8 @@ function hydrateGasDataset(raw: {
       materi: String(item.materi || ''),
       pic: String(item.pic || 'CHO TEAM').toUpperCase(),
       fotoUrl: item.fotoUrl ? String(item.fotoUrl) : undefined,
+      createdAt: item.createdAt ? String(item.createdAt) : undefined,
+      rowOrder: idx,
     });
   });
 
@@ -264,6 +272,8 @@ function hydrateGasDataset(raw: {
       jamMulai: normalizeTimeHhMm(item.jamMulai, '00:00'),
       downtime: parseInt(String(item.downtime || 0), 10) || 0,
       rootCause: String(item.rootCause || ''),
+      createdAt: item.createdAt ? String(item.createdAt) : undefined,
+      rowOrder: idx,
     });
   });
 
@@ -291,6 +301,8 @@ function hydrateGasDataset(raw: {
       replacedByJudul: item.replacedByJudul
         ? String(item.replacedByJudul).trim()
         : '',
+      createdAt: item.createdAt ? String(item.createdAt) : undefined,
+      rowOrder: idx,
     });
   });
 
@@ -325,6 +337,7 @@ function hydrateGasDataset(raw: {
         values: normalizedValues,
         createdAt: item.createdAt,
         createdBy: item.createdBy,
+        rowOrder: idx,
       });
     });
     customRecords[menu.id] = hydratedList;

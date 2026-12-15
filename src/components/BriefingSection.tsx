@@ -6,7 +6,12 @@ import { useToast } from '../context/ToastContext';
 import type { BriefingRecord } from '../types/dashboard';
 import { filterDatasetByPeriod } from '../utils/analytics';
 import { extractBriefingPreview } from '../utils/briefingFormat';
-import { formatDateKey, formatDayNameId, parseFlexibleDate } from '../utils/dates';
+import {
+  compareRecordsNewestFirst,
+  formatDateKey,
+  formatDayNameId,
+  parseFlexibleDate,
+} from '../utils/dates';
 import { downloadXlsx } from '../utils/excelExport';
 import { BRIEFING_CATEGORIES } from '../utils/shifts';
 import { UNIT_META } from '../utils/units';
@@ -64,7 +69,7 @@ export function BriefingSection({
   const recentBriefings = useMemo(
     () =>
       [...periodBriefings]
-        .sort((a, b) => b.isoDate.localeCompare(a.isoDate))
+        .sort(compareRecordsNewestFirst)
         .slice(0, 4),
     [periodBriefings]
   );
@@ -81,7 +86,7 @@ export function BriefingSection({
           b.fullDate.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => b.isoDate.localeCompare(a.isoDate));
+      .sort(compareRecordsNewestFirst);
   }, [periodBriefings, searchQuery]);
 
   const pagination = useMemo(

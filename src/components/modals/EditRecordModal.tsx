@@ -19,7 +19,7 @@ import type {
   ShiftCode,
   UpdateRecordPayload,
 } from '../../types/dashboard';
-import { getCustomMenuIcon } from '../../utils/customMenus';
+import { getCustomMenuIcon, getDriveImageDisplayUrl } from '../../utils/customMenus';
 import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
 import { useToast } from '../../context/ToastContext';
@@ -616,8 +616,9 @@ export function EditRecordModal({
                 {existingBriefingPhoto && (
                   <div className="mb-2 flex items-center justify-between gap-2 p-2 rounded-xl bg-[#EDF4FE] border border-[#DCE6F5]">
                     <img
-                      src={existingBriefingPhoto}
+                      src={getDriveImageDisplayUrl(existingBriefingPhoto)}
                       alt="Lampiran briefing"
+                      referrerPolicy="no-referrer"
                       className="h-14 w-20 rounded-lg object-cover border border-white shadow-sm"
                     />
                     <button
