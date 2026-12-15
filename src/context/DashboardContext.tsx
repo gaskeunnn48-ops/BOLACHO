@@ -52,6 +52,7 @@ import {
   saveSelectedUnit,
 } from '../services/storage';
 import { UNIT_META, canAccessUnit, getAllowedUnits } from '../utils/units';
+import { canRoleAccessMenu } from '../utils/menuAccess';
 import { getAvailablePeriods } from '../utils/analytics';
 import {
   formatDateKey,
@@ -228,7 +229,8 @@ function toCustomRecord(row: AppendCustomPayload): CustomRecord {
 }
 
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
-  const { session, canInput, canEdit, canDelete, unitAccess } = useAuth();
+  const { session, canInput, canEdit, canDelete, unitAccess, updateSessionAllowedMenus } =
+    useAuth();
   const { showToast } = useToast();
 
   const [activeUnit, setActiveUnitState] = useState<ChoUnit>(() => loadSelectedUnit());
@@ -376,10 +378,15 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (!canAccessUnit(unitAccess, unitSnapshot)) return;
       setSyncStatus('syncing');
       try {
+        let latestAllowed = session.allowedMenus ?? null;
         const remote = await fetchLiveDashboardData(
           config,
           session.token,
-          unitSnapshot
+          unitSnapshot,
+          (nextMenus) => {
+            latestAllowed = nextMenus;
+            updateSessionAllowedMenus(nextMenus);
+          }
         );
         if (unitSnapshot !== activeUnitRef.current) return;
         const username = activeNotifUserRef.current || session.username;
@@ -413,10 +420,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           incomingNotifs.push(...incomingStatusUpdates);
         }
 
-        if (incomingNotifs.length > 0) {
+        const visibleIncoming = incomingNotifs.filter((n) =>
+          canRoleAccessMenu(session.role, latestAllowed, n.tab)
+        );
+
+        if (visibleIncoming.length > 0) {
           setNotifications((prev) => {
             const existingRecordIds = new Set(prev.map((n) => n.recordId));
-            const fresh = incomingNotifs.filter(
+            const fresh = visibleIncoming.filter(
               (n) => !existingRecordIds.has(n.recordId)
             );
             if (fresh.length === 0) return prev;
@@ -425,8 +436,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             return merged;
           });
 
-          if (incomingNotifs.length === 1) {
-            const item = incomingNotifs[0];
+          if (visibleIncoming.length === 1) {
+            const item = visibleIncoming[0];
             showToast(
               item.moduleLabel === 'Pansol Terupdate'
                 ? item.subtitle
@@ -435,7 +446,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             );
           } else {
             showToast(
-              `${incomingNotifs.length} pembaruan informasi masuk di dashboard. Klik lonceng notifikasi untuk melihat.`,
+              `${visibleIncoming.length} pembaruan informasi masuk di dashboard. Klik lonceng notifikasi untuk melihat.`,
               'info'
             );
           }
@@ -471,7 +482,15 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [activeUnit, config, session, showToast, soundEnabled, unitAccess]
+    [
+      activeUnit,
+      config,
+      session,
+      showToast,
+      soundEnabled,
+      unitAccess,
+      updateSessionAllowedMenus,
+    ]
   );
 
   useEffect(() => {

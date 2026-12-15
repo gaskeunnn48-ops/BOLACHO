@@ -40,7 +40,7 @@ import { getCustomMenuIcon, getCustomMenuIdFromTab, isCustomTab } from './utils/
 import { UNIT_META } from './utils/units';
 
 function DashboardShell() {
-  const { session, isAdmin, logout } = useAuth();
+  const { session, isAdmin, logout, canAccessMenu } = useAuth();
   const {
     activeUnit,
     setActiveUnit,
@@ -245,10 +245,56 @@ function DashboardShell() {
     };
   }, [dataset, customMenus, selectedPeriod, selectedDate]);
 
+  const allTabs: Array<{
+    id: DashboardTab;
+    label: string;
+    count: number;
+    Icon: typeof Megaphone;
+  }> = useMemo(
+    () => [
+      { id: 'briefing', label: 'Briefing', count: scopedCounts.briefing, Icon: Megaphone },
+      { id: 'overtime', label: 'Overtime', count: scopedCounts.overtime, Icon: Clock3 },
+      {
+        id: 'issue',
+        label: 'Log Gangguan Aplikasi',
+        count: scopedCounts.issue,
+        Icon: AlertTriangle,
+      },
+      {
+        id: 'pansol',
+        label: 'Pansol',
+        count: scopedCounts.pansol,
+        Icon: FileText,
+      },
+      ...customMenus.map((m) => ({
+        id: `custom:${m.id}` as DashboardTab,
+        label: m.name,
+        count: scopedCounts.custom[m.id] ?? 0,
+        Icon: getCustomMenuIcon(m.icon),
+      })),
+    ],
+    [customMenus, scopedCounts]
+  );
+
+  const tabs = useMemo(
+    () => allTabs.filter((t) => canAccessMenu(t.id)),
+    [allTabs, canAccessMenu]
+  );
+
+  useEffect(() => {
+    if (tabs.length === 0) return;
+    if (!canAccessMenu(activeTab) || !tabs.some((t) => t.id === activeTab)) {
+      setActiveTab(tabs[0].id);
+    }
+  }, [activeTab, canAccessMenu, tabs]);
+
   useLayoutEffect(() => {
     const updateIndicator = () => {
       const btn = tabRefs.current[activeTab];
-      if (!btn) return;
+      if (!btn) {
+        setPillRect(null);
+        return;
+      }
       setPillRect({
         left: btn.offsetLeft,
         top: btn.offsetTop,
@@ -260,35 +306,7 @@ function DashboardShell() {
     updateIndicator();
     window.addEventListener('resize', updateIndicator);
     return () => window.removeEventListener('resize', updateIndicator);
-  }, [activeTab, scopedCounts, customMenus, session, splashPhase]);
-
-  const tabs: Array<{
-    id: DashboardTab;
-    label: string;
-    count: number;
-    Icon: typeof Megaphone;
-  }> = [
-    { id: 'briefing', label: 'Briefing', count: scopedCounts.briefing, Icon: Megaphone },
-    { id: 'overtime', label: 'Overtime', count: scopedCounts.overtime, Icon: Clock3 },
-    {
-      id: 'issue',
-      label: 'Log Gangguan Aplikasi',
-      count: scopedCounts.issue,
-      Icon: AlertTriangle,
-    },
-    {
-      id: 'pansol',
-      label: 'Pansol',
-      count: scopedCounts.pansol,
-      Icon: FileText,
-    },
-    ...customMenus.map((m) => ({
-      id: `custom:${m.id}` as DashboardTab,
-      label: m.name,
-      count: scopedCounts.custom[m.id] ?? 0,
-      Icon: getCustomMenuIcon(m.icon),
-    })),
-  ];
+  }, [activeTab, tabs, session, splashPhase]);
 
   const activeCustomMenu = useMemo(() => {
     if (!isCustomTab(activeTab)) return null;
@@ -435,7 +453,7 @@ function DashboardShell() {
                   : 'bola-tab-enter-left'
               }
             >
-              {activeTab === 'briefing' && (
+              {activeTab === 'briefing' && canAccessMenu('briefing') && (
                 <BriefingSection
                   onPreviewBriefing={setPreviewBriefing}
                   onEditBriefing={(record) =>
@@ -446,7 +464,7 @@ function DashboardShell() {
                   }
                 />
               )}
-              {activeTab === 'overtime' && (
+              {activeTab === 'overtime' && canAccessMenu('overtime') && (
                 <OvertimeSection
                   onEditRow={(record) =>
                     setEditTarget({ tipe: 'overtime', record })
@@ -456,7 +474,7 @@ function DashboardShell() {
                   }
                 />
               )}
-              {activeTab === 'issue' && (
+              {activeTab === 'issue' && canAccessMenu('issue') && (
                 <IssuesSection
                   onEditIssue={(record) =>
                     setEditTarget({ tipe: 'issue', record })
@@ -466,7 +484,7 @@ function DashboardShell() {
                   }
                 />
               )}
-              {activeTab === 'pansol' && (
+              {activeTab === 'pansol' && canAccessMenu('pansol') && (
                 <PansolSection
                   onPreviewPansol={setPreviewPansol}
                   onEditPansol={(record) =>
@@ -477,7 +495,7 @@ function DashboardShell() {
                   }
                 />
               )}
-              {activeCustomMenu && (
+              {activeCustomMenu && canAccessMenu(`custom:${activeCustomMenu.id}`) && (
                 <CustomMenuSection
                   menu={activeCustomMenu}
                   onPreviewFile={setPreviewCustomFile}

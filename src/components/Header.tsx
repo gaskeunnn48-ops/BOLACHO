@@ -50,7 +50,7 @@ export function Header({
   onSelectTab,
   onRequestLogout,
 }: HeaderProps) {
-  const { session, canInput, isAdmin, canSwitchUnit } = useAuth();
+  const { session, canInput, isAdmin, canSwitchUnit, canAccessMenu } = useAuth();
   const {
     activeUnit,
     setActiveUnit,
@@ -64,7 +64,6 @@ export function Header({
     setSelectedPeriod,
     setSelectedDate,
     notifications,
-    unreadNotificationCount,
     soundEnabled,
     toggleSoundEnabled,
     markNotificationRead,
@@ -76,6 +75,9 @@ export function Header({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+
+  const visibleNotifications = notifications.filter((n) => canAccessMenu(n.tab));
+  const visibleUnreadCount = visibleNotifications.filter((n) => !n.read).length;
   const menuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -283,8 +285,8 @@ export function Header({
               type="button"
               aria-label="Notifikasi inputan baru"
               title={
-                unreadNotificationCount > 0
-                  ? `${unreadNotificationCount} inputan baru belum dibaca`
+                visibleUnreadCount > 0
+                  ? `${visibleUnreadCount} inputan baru belum dibaca`
                   : 'Notifikasi inputan baru'
               }
               onClick={() => {
@@ -295,12 +297,12 @@ export function Header({
             >
               <Bell
                 className={`w-4 h-4 ${
-                  unreadNotificationCount > 0 ? 'bola-bell-ring text-blue-100' : ''
+                  visibleUnreadCount > 0 ? 'bola-bell-ring text-blue-100' : ''
                 }`}
               />
-              {unreadNotificationCount > 0 && (
+              {visibleUnreadCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-extrabold flex items-center justify-center shadow ring-2 ring-[#0E2452] animate-pulse">
-                  {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                  {visibleUnreadCount > 9 ? '9+' : visibleUnreadCount}
                 </span>
               )}
             </button>
@@ -313,9 +315,9 @@ export function Header({
                     <span className="text-xs font-extrabold text-[#0F1F3D]">
                       Notifikasi Terbaru
                     </span>
-                    {unreadNotificationCount > 0 && (
+                    {visibleUnreadCount > 0 && (
                       <span className="px-1.5 py-0.5 rounded-full bg-[#DCE9FE] text-[#1D4ED8] text-[10px] font-bold">
-                        {unreadNotificationCount} baru
+                        {visibleUnreadCount} baru
                       </span>
                     )}
                   </div>
@@ -337,7 +339,7 @@ export function Header({
                         <VolumeX className="w-3.5 h-3.5 text-slate-400" />
                       )}
                     </button>
-                    {unreadNotificationCount > 0 && (
+                    {visibleUnreadCount > 0 && (
                       <button
                         type="button"
                         onClick={markAllNotificationsRead}
@@ -352,19 +354,18 @@ export function Header({
                 </div>
 
                 <div className="max-h-72 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
-                  {notifications.length === 0 ? (
+                  {visibleNotifications.length === 0 ? (
                     <div className="py-8 px-4 text-center space-y-1">
                       <div className="text-xs font-bold text-[#0F1F3D]">
                         Belum ada notifikasi baru
                       </div>
                       <p className="text-[11px] text-slate-400 leading-relaxed">
-                        Saat pengguna lain menambahkan Briefing, Overtime, Log
-                        Gangguan, atau Pansol baru, pemberitahuan otomatis muncul di
-                        sini.
+                        Saat pengguna lain menambahkan data pada menu yang Anda akses,
+                        pemberitahuan otomatis muncul di sini.
                       </p>
                     </div>
                   ) : (
-                    notifications.map((item: DashboardNotification) => (
+                    visibleNotifications.map((item: DashboardNotification) => (
                       <button
                         key={item.id}
                         type="button"

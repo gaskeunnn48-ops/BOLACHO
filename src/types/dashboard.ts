@@ -170,6 +170,7 @@ export interface AuthSession {
   username: string;
   role: UserRole;
   unitAccess?: UnitAccess;
+  allowedMenus?: string[] | null;
   token: string;
   mode: DataMode;
   loginAt: number;
@@ -286,6 +287,7 @@ export interface ManagedUser {
   username: string;
   role: UserRole;
   unitAccess?: UnitAccess;
+  allowedMenus?: string[] | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -294,6 +296,7 @@ export interface UpsertUserPayload {
   username: string;
   role: UserRole;
   unitAccess?: UnitAccess;
+  allowedMenus?: string[] | null;
   password?: string;
   isNew?: boolean;
 }

@@ -1,3 +1,4 @@
+import { useAuth } from '../context/AuthContext';
 import { useDashboard } from '../context/DashboardContext';
 import type { DashboardTab } from '../types/dashboard';
 import { computeKpis, filterDatasetByPeriod } from '../utils/analytics';
@@ -12,6 +13,7 @@ interface KpiCardsProps {
 }
 
 export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
+  const { canAccessMenu } = useAuth();
   const { dataset, customMenus, selectedPeriod, selectedDate } = useDashboard();
 
   const scopedDataset = selectedDate
@@ -48,9 +50,35 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
       ? `Terakhir ${kpi.latestPansolDateKey}, ${kpi.latestPansolCreator}`
       : 'Belum ada dokumen tercatat';
 
+  const showBriefing = canAccessMenu('briefing');
+  const showOvertime = canAccessMenu('overtime');
+  const showIssue = canAccessMenu('issue');
+  const showPansol = canAccessMenu('pansol');
+  const visibleCustomMenus = customMenus.filter((menu) =>
+    canAccessMenu(`custom:${menu.id}`)
+  );
+  const visibleCount =
+    (showBriefing ? 1 : 0) +
+    (showOvertime ? 1 : 0) +
+    (showIssue ? 1 : 0) +
+    (showPansol ? 1 : 0) +
+    visibleCustomMenus.length;
+
+  if (visibleCount === 0) return null;
+
+  const gridColsClass =
+    visibleCount === 1
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+      : visibleCount === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : visibleCount === 3
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+
   return (
-    <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 page-break-inside-avoid">
+    <section className={`grid ${gridColsClass} gap-3 page-break-inside-avoid`}>
       {/* KPI 1: Sesi briefing */}
+      {showBriefing && (
       <button
         type="button"
         onClick={() => onSelectTab?.('briefing')}
@@ -77,8 +105,10 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
           </span>
         </div>
       </button>
+      )}
 
       {/* KPI 2: Total overtime */}
+      {showOvertime && (
       <button
         type="button"
         onClick={() => onSelectTab?.('overtime')}
@@ -102,8 +132,10 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
           {overtimeSubtext}
         </div>
       </button>
+      )}
 
       {/* KPI 3: Log gangguan aplikasi */}
+      {showIssue && (
       <button
         type="button"
         onClick={() => onSelectTab?.('issue')}
@@ -125,8 +157,10 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
         </div>
         <div className="mt-1 text-[10.5px] text-blue-100/80">{issueSubtext}</div>
       </button>
+      )}
 
       {/* KPI 4: Pansol */}
+      {showPansol && (
       <button
         type="button"
         onClick={() => onSelectTab?.('pansol')}
@@ -148,9 +182,10 @@ export function KpiCards({ activeTab, onSelectTab }: KpiCardsProps) {
         </div>
         <div className="mt-1 text-[10.5px] text-blue-100/80 truncate">{pansolSubtext}</div>
       </button>
+      )}
 
       {/* Dynamic Custom Menu KPI Cards */}
-      {customMenus.map((menu) => {
+      {visibleCustomMenus.map((menu) => {
         const rawList = (periodFilteredDataset.customRecords || {})[menu.id] || [];
         const scopedList = selectedDate
           ? rawList.filter((r) => r.isoDate === selectedDate)

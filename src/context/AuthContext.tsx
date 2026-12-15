@@ -3,6 +3,7 @@ import type {
   AppConfig,
   AuthSession,
   ChoUnit,
+  DashboardTab,
   DataMode,
   UnitAccess,
   UserRole,
@@ -15,6 +16,7 @@ import {
   SESSION_STORAGE_KEY,
   SESSION_TIMEOUT_MS,
 } from '../services/storage';
+import { canRoleAccessMenu, normalizeAllowedMenus } from '../utils/menuAccess';
 import { getAllowedUnits, normalizeUnitAccess } from '../utils/units';
 import { useToast } from './ToastContext';
 
@@ -26,6 +28,9 @@ interface AuthContextValue {
   isAdmin: boolean;
   unitAccess: UnitAccess;
   canSwitchUnit: boolean;
+  allowedMenus: string[] | null;
+  canAccessMenu: (tab: DashboardTab) => boolean;
+  updateSessionAllowedMenus: (nextAllowedMenus: string[] | null) => void;
   loginDemo: (role: UserRole, customUsername?: string, remember?: boolean) => void;
   loginLive: (
     config: AppConfig,
@@ -90,6 +95,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         username: username || DEMO_NAMES[role],
         role,
         unitAccess: 'both',
+        allowedMenus: null,
         token: mode === 'demo' ? `demo-${role}-${now}` : 'legacy-csv-session',
         mode,
         loginAt: now,
@@ -136,6 +142,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         username: res.user.username,
         role: res.user.role,
         unitAccess: normalizeUnitAccess(res.user.unitAccess),
+        allowedMenus:
+          res.user.role === 'admin'
+            ? null
+            : normalizeAllowedMenus(res.user.allowedMenus),
         token: res.token,
         mode: 'live-gas',
         loginAt: res.loginAt || now,
@@ -166,6 +176,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isAdmin = session?.role === 'admin';
   const unitAccess = normalizeUnitAccess(session?.unitAccess);
   const canSwitchUnit = session ? getAllowedUnits(unitAccess).length > 1 : true;
+  const allowedMenus =
+    !session || session.role === 'admin'
+      ? null
+      : normalizeAllowedMenus(session.allowedMenus);
+
+  const canAccessMenu = useCallback(
+    (tab: DashboardTab) =>
+      canRoleAccessMenu(session?.role, session?.allowedMenus, tab),
+    [session?.role, session?.allowedMenus]
+  );
+
+  const updateSessionAllowedMenus = useCallback(
+    (nextAllowedMenus: string[] | null) => {
+      setSession((prev) => {
+        if (!prev || prev.role === 'admin') return prev;
+        const normalizedNext = normalizeAllowedMenus(nextAllowedMenus);
+        const normalizedPrev = normalizeAllowedMenus(prev.allowedMenus);
+        if (JSON.stringify(normalizedPrev) === JSON.stringify(normalizedNext)) {
+          return prev;
+        }
+        const updated: AuthSession = {
+          ...prev,
+          allowedMenus: normalizedNext,
+        };
+        const remembered = Boolean(localStorage.getItem(SESSION_STORAGE_KEY));
+        saveSession(updated, remembered);
+        return updated;
+      });
+    },
+    []
+  );
 
   return (
     <AuthContext.Provider
@@ -177,6 +218,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAdmin,
         unitAccess,
         canSwitchUnit,
+        allowedMenus,
+        canAccessMenu,
+        updateSessionAllowedMenus,
         loginDemo,
         loginLive,
         loginLegacyCsv,

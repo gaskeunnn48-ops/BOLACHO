@@ -1,5 +1,5 @@
 /**
- * Operational Dashboard CHO FIXED & MOBILE — Google Apps Script Backend v2.8
+ * Operational Dashboard CHO FIXED & MOBILE — Google Apps Script Backend v2.9
  *
  * Fitur keamanan & integrasi:
  * 1. Password disimpan sebagai SHA-256 + random salt di ScriptProperties (bukan di sel Google Sheet).
@@ -300,6 +300,7 @@ function loginUser(username, password, requestedUnit) {
   }
 
   var accUnitAccess = normalizeUnitAccess(account.unitAccess);
+  var accAllowedMenus = account.role === 'admin' ? null : normalizeAllowedMenus(account.allowedMenus);
   if (requestedUnit) {
     var reqUnit = normalizeUnit(requestedUnit);
     if (accUnitAccess !== 'both' && accUnitAccess !== reqUnit) {
@@ -320,6 +321,7 @@ function loginUser(username, password, requestedUnit) {
     username: account.username,
     role: account.role,
     unitAccess: accUnitAccess,
+    allowedMenus: accAllowedMenus,
     loginAt: now,
     expiresAt: expiresAt
   };
@@ -332,10 +334,98 @@ function loginUser(username, password, requestedUnit) {
     user: {
       username: account.username,
       role: account.role,
-      unitAccess: accUnitAccess
+      unitAccess: accUnitAccess,
+      allowedMenus: accAllowedMenus
     },
     loginAt: now,
     expiresAt: expiresAt
+  };
+}
+
+function normalizeAllowedMenus(rawMenus) {
+  if (!Array.isArray(rawMenus) || rawMenus.length === 0) return null;
+  var validBuiltIn = { briefing: true, overtime: true, issue: true, pansol: true };
+  var seen = {};
+  var cleaned = [];
+  for (var i = 0; i < rawMenus.length; i++) {
+    var key = String(rawMenus[i] || '').trim();
+    if (!key || seen[key]) continue;
+    if (validBuiltIn[key] || (key.indexOf('custom:') === 0 && key.length > 7)) {
+      seen[key] = true;
+      cleaned.push(key);
+    }
+  }
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function resolveLatestAllowedMenus(sessionObj) {
+  if (!sessionObj) return null;
+  if (sessionObj.role === 'admin') return null;
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var usersMap = loadUsersMap(props);
+    var key = String(sessionObj.username || '').trim().toLowerCase();
+    var acc = usersMap[key];
+    if (acc) {
+      if (acc.role === 'admin') return null;
+      return normalizeAllowedMenus(acc.allowedMenus);
+    }
+  } catch (e) {
+    // fallback ke session cache
+  }
+  return normalizeAllowedMenus(sessionObj.allowedMenus);
+}
+
+function isMenuAllowedForSession(sessionObj, menuKey) {
+  if (!sessionObj || sessionObj.role === 'admin') return true;
+  var allowed = resolveLatestAllowedMenus(sessionObj);
+  if (allowed === null) return true;
+  return allowed.indexOf(menuKey) !== -1;
+}
+
+function resolveRecordMenuKey(rawTipe, rawMenuId) {
+  var tipe = String(rawTipe || '').toLowerCase().trim();
+  if (tipe === 'overtime') return 'overtime';
+  if (tipe === 'briefing') return 'briefing';
+  if (tipe === 'issue' || tipe === 'gangguan') return 'issue';
+  if (tipe === 'pansol') return 'pansol';
+  if (tipe === 'custom') {
+    var mId = String(rawMenuId || '').trim();
+    return mId ? 'custom:' + mId : '';
+  }
+  return '';
+}
+
+function filterDashboardDataByMenus(data, sessionObj, preResolvedAllowed) {
+  var allowed =
+    preResolvedAllowed !== undefined
+      ? preResolvedAllowed
+      : resolveLatestAllowedMenus(sessionObj);
+  if (!sessionObj || sessionObj.role === 'admin' || allowed === null) {
+    return data;
+  }
+  var allowedMap = {};
+  for (var i = 0; i < allowed.length; i++) {
+    allowedMap[allowed[i]] = true;
+  }
+  var nextCustomMenus = [];
+  var nextCustomRecords = {};
+  var rawMenus = Array.isArray(data.customMenus) ? data.customMenus : [];
+  var rawRecords = data.customRecords || {};
+  for (var m = 0; m < rawMenus.length; m++) {
+    var menu = rawMenus[m];
+    if (menu && allowedMap['custom:' + menu.id]) {
+      nextCustomMenus.push(menu);
+      nextCustomRecords[menu.id] = rawRecords[menu.id] || [];
+    }
+  }
+  return {
+    overtime: allowedMap['overtime'] ? (data.overtime || []) : [],
+    briefing: allowedMap['briefing'] ? (data.briefing || []) : [],
+    issues: allowedMap['issue'] ? (data.issues || []) : [],
+    pansol: allowedMap['pansol'] ? (data.pansol || []) : [],
+    customMenus: nextCustomMenus,
+    customRecords: nextCustomRecords
   };
 }
 
@@ -409,6 +499,7 @@ function formatUserList(usersMap) {
       username: acc.username,
       role: acc.role,
       unitAccess: normalizeUnitAccess(acc.unitAccess),
+      allowedMenus: acc.role === 'admin' ? null : normalizeAllowedMenus(acc.allowedMenus),
       createdAt: acc.createdAt || '',
       updatedAt: acc.updatedAt || ''
     });
@@ -485,10 +576,17 @@ function upsertUserAction(payload) {
     payload && payload.unitAccess !== undefined
       ? normalizeUnitAccess(payload.unitAccess)
       : normalizeUnitAccess(existing && existing.unitAccess);
+  var allowedMenus =
+    role === 'admin'
+      ? null
+      : payload && payload.allowedMenus !== undefined
+      ? normalizeAllowedMenus(payload.allowedMenus)
+      : normalizeAllowedMenus(existing && existing.allowedMenus);
   usersMap[key] = {
     username: existing ? existing.username : rawUsername,
     role: role,
     unitAccess: unitAccess,
+    allowedMenus: allowedMenus,
     hash: password ? hashPassword(password, salt) : existing.hash,
     createdAt: existing && existing.createdAt ? existing.createdAt : nowIso,
     updatedAt: nowIso
@@ -575,7 +673,7 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         status: 'ok',
-        version: '2.8',
+        version: '2.9',
         timestamp: new Date().toISOString()
       });
     }
@@ -589,10 +687,13 @@ function doGet(e) {
       if (!gUnitCheck.ok) {
         return jsonResponse(gUnitCheck);
       }
+      var gAllowedMenus = resolveLatestAllowedMenus(auth.session);
+      var gRawData = readAllDashboardData(ss, gUnitCheck.unit);
       return jsonResponse({
         ok: true,
         unit: gUnitCheck.unit,
-        data: readAllDashboardData(ss, gUnitCheck.unit),
+        allowedMenus: gAllowedMenus,
+        data: filterDashboardDataByMenus(gRawData, auth.session, gAllowedMenus),
         timestamp: new Date().toISOString()
       });
     }
@@ -626,7 +727,8 @@ function doPost(e) {
         user: {
           username: v.session.username,
           role: v.session.role,
-          unitAccess: normalizeUnitAccess(v.session.unitAccess)
+          unitAccess: normalizeUnitAccess(v.session.unitAccess),
+          allowedMenus: resolveLatestAllowedMenus(v.session)
         },
         expiresAt: v.session.expiresAt
       });
@@ -637,11 +739,14 @@ function doPost(e) {
       if (!rAuth.ok) return jsonResponse(rAuth);
       var rUnitCheck = verifyUnitAccess(rAuth.session, payload.unit);
       if (!rUnitCheck.ok) return jsonResponse(rUnitCheck);
+      var rAllowedMenus = resolveLatestAllowedMenus(rAuth.session);
       var ssRead = SpreadsheetApp.getActiveSpreadsheet();
+      var rRawData = readAllDashboardData(ssRead, rUnitCheck.unit);
       return jsonResponse({
         ok: true,
         unit: rUnitCheck.unit,
-        data: readAllDashboardData(ssRead, rUnitCheck.unit),
+        allowedMenus: rAllowedMenus,
+        data: filterDashboardDataByMenus(rRawData, rAuth.session, rAllowedMenus),
         timestamp: new Date().toISOString()
       });
     }
@@ -652,13 +757,23 @@ function doPost(e) {
       var wUnitCheck = verifyUnitAccess(wAuth.session, payload.unit);
       if (!wUnitCheck.ok) return jsonResponse(wUnitCheck);
 
+      var rows = Array.isArray(payload.rows) ? payload.rows : [];
+      for (var wr = 0; wr < rows.length; wr++) {
+        var rowMenuKey = resolveRecordMenuKey(rows[wr] && rows[wr].tipe, rows[wr] && rows[wr].menuId);
+        if (rowMenuKey && !isMenuAllowedForSession(wAuth.session, rowMenuKey)) {
+          return jsonResponse({
+            ok: false,
+            error: 'Akses menu ditolak: akun Anda tidak memiliki izin input pada menu "' + rowMenuKey + '".'
+          });
+        }
+      }
+
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
         return jsonResponse({ ok: false, error: 'Server sedang sibuk. Coba beberapa detik lagi.' });
       }
 
       var ssWrite = SpreadsheetApp.getActiveSpreadsheet();
-      var rows = Array.isArray(payload.rows) ? payload.rows : [];
       var insertedCount = appendRowsToSheets(ssWrite, rows, wAuth.session.username, wUnitCheck.unit);
 
       return jsonResponse({
@@ -725,6 +840,10 @@ function doPost(e) {
       if (!updAuth.ok) return jsonResponse(updAuth);
       var updUnitCheck = verifyUnitAccess(updAuth.session, payload.unit);
       if (!updUnitCheck.ok) return jsonResponse(updUnitCheck);
+      var updMenuKey = resolveRecordMenuKey(payload.tipe, payload.menuId);
+      if (updMenuKey && !isMenuAllowedForSession(updAuth.session, updMenuKey)) {
+        return jsonResponse({ ok: false, error: 'Akses menu ditolak untuk mengubah data pada menu ini.' });
+      }
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {
@@ -768,6 +887,12 @@ function doPost(e) {
       if (!psAuth.ok) return jsonResponse(psAuth);
       var psUnitCheck = verifyUnitAccess(psAuth.session, payload.unit);
       if (!psUnitCheck.ok) return jsonResponse(psUnitCheck);
+      if (!isMenuAllowedForSession(psAuth.session, 'pansol')) {
+        return jsonResponse({
+          ok: false,
+          error: 'Akses menu ditolak: akun Anda tidak memiliki izin pada menu Pansol.'
+        });
+      }
 
       lock = LockService.getScriptLock();
       if (!lock.tryLock(15000)) {

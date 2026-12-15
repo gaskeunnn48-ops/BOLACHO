@@ -24,6 +24,11 @@ import {
   type UnitAccess,
   type UserRole,
 } from '../../types/dashboard';
+import {
+  BUILT_IN_MENU_OPTIONS,
+  formatAllowedMenusLabel,
+  normalizeAllowedMenus,
+} from '../../utils/menuAccess';
 import { UNIT_ACCESS_LABELS, normalizeUnitAccess } from '../../utils/units';
 import { BolaLogo } from '../BolaLogo';
 
@@ -40,7 +45,7 @@ const ROLE_BADGE_CLASSES: Record<UserRole, string> = {
 
 export function UserManagementModal({ open, onClose }: UserManagementModalProps) {
   const { session } = useAuth();
-  const { config, customLogo } = useDashboard();
+  const { config, customLogo, customMenus } = useDashboard();
   const { showToast } = useToast();
 
   const [users, setUsers] = useState<ManagedUser[]>([]);
@@ -52,6 +57,10 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
   const [username, setUsername] = useState('');
   const [role, setRole] = useState<UserRole>('input');
   const [unitAccess, setUnitAccess] = useState<UnitAccess>('both');
+  const [menuMode, setMenuMode] = useState<'all' | 'custom'>('all');
+  const [selectedMenus, setSelectedMenus] = useState<string[]>(() =>
+    BUILT_IN_MENU_OPTIONS.map((m) => m.id)
+  );
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
@@ -60,6 +69,8 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
     setUsername('');
     setRole('input');
     setUnitAccess('both');
+    setMenuMode('all');
+    setSelectedMenus(BUILT_IN_MENU_OPTIONS.map((m) => m.id));
     setPassword('');
     setShowPassword(false);
   }, []);
@@ -101,9 +112,26 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
     setUsername(user.username);
     setRole(user.role);
     setUnitAccess(normalizeUnitAccess(user.unitAccess));
+    const normMenus =
+      user.role === 'admin' ? null : normalizeAllowedMenus(user.allowedMenus);
+    if (normMenus === null) {
+      setMenuMode('all');
+      setSelectedMenus(BUILT_IN_MENU_OPTIONS.map((m) => m.id));
+    } else {
+      setMenuMode('custom');
+      setSelectedMenus(normMenus);
+    }
     setPassword('');
     setShowPassword(false);
     setConfirmDeleteUser(null);
+  };
+
+  const toggleMenuSelection = (menuKey: string) => {
+    setSelectedMenus((prev) =>
+      prev.includes(menuKey)
+        ? prev.filter((k) => k !== menuKey)
+        : [...prev, menuKey]
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -129,12 +157,21 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
       return;
     }
 
+    if (role !== 'admin' && menuMode === 'custom' && selectedMenus.length === 0) {
+      showToast('Pilih minimal 1 menu yang dapat diakses user ini.', 'error');
+      return;
+    }
+
+    const resolvedAllowedMenus =
+      role === 'admin' || menuMode === 'all' ? null : selectedMenus;
+
     setSubmitting(true);
     try {
       const res = await upsertUserApi(config, session.token, {
         username: cleanName,
         role,
         unitAccess,
+        allowedMenus: resolvedAllowedMenus,
         password: password || undefined,
         isNew,
       });
@@ -279,6 +316,21 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
                               <span className="px-2 py-0.5 rounded-full bg-[#EEF5FF] text-[#1E3A8A] border border-[#D4E3FC] text-[10px] font-semibold">
                                 {UNIT_ACCESS_LABELS[normalizeUnitAccess(u.unitAccess)]}
                               </span>
+                              {u.role !== 'admin' && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                                    normalizeAllowedMenus(u.allowedMenus) === null
+                                      ? 'bg-slate-50 text-slate-600 border-slate-200'
+                                      : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                  }`}
+                                >
+                                  {formatAllowedMenusLabel(
+                                    u.role,
+                                    u.allowedMenus,
+                                    customMenus
+                                  )}
+                                </span>
+                              )}
                               {isSelf && (
                                 <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[9.5px] font-bold">
                                   Anda
@@ -403,6 +455,84 @@ export function UserManagementModal({ open, onClose }: UserManagementModalProps)
                     <option value="fixed">CHO Fixed Saja</option>
                     <option value="mobile">CHO Mobile Saja</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#0F1F3D] mb-1">
+                    Akses Menu
+                  </label>
+                  {role === 'admin' ? (
+                    <div className="px-3 py-2 rounded-xl border border-[#DCE6F5] bg-white/70 text-[11px] text-slate-500">
+                      Administrator otomatis memiliki akses penuh ke semua menu.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#E8F0FE] border border-[#D4E2F9]">
+                        <button
+                          type="button"
+                          onClick={() => setMenuMode('all')}
+                          className={`py-1 px-2 rounded-lg text-[10.5px] font-bold transition ${
+                            menuMode === 'all'
+                              ? 'bg-[#1D4ED8] text-white shadow-sm'
+                              : 'text-slate-600 hover:text-[#0F1F3D]'
+                          }`}
+                        >
+                          Semua Menu
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMenuMode('custom')}
+                          className={`py-1 px-2 rounded-lg text-[10.5px] font-bold transition ${
+                            menuMode === 'custom'
+                              ? 'bg-[#1D4ED8] text-white shadow-sm'
+                              : 'text-slate-600 hover:text-[#0F1F3D]'
+                          }`}
+                        >
+                          Pilih Menu
+                        </button>
+                      </div>
+
+                      {menuMode === 'custom' && (
+                        <div className="p-2.5 rounded-xl border border-[#DCE6F5] bg-white space-y-1.5 max-h-36 overflow-y-auto custom-scrollbar">
+                          {BUILT_IN_MENU_OPTIONS.map((opt) => {
+                            const checked = selectedMenus.includes(opt.id);
+                            return (
+                              <label
+                                key={opt.id}
+                                className="flex items-center gap-2 text-[11px] font-semibold text-[#0F1F3D] cursor-pointer select-none"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleMenuSelection(opt.id)}
+                                  className="w-3.5 h-3.5 rounded border-[#CBD8EC] text-[#2563EB] focus:ring-[#2563EB]"
+                                />
+                                <span>{opt.label}</span>
+                              </label>
+                            );
+                          })}
+                          {customMenus.map((m) => {
+                            const key = `custom:${m.id}`;
+                            const checked = selectedMenus.includes(key);
+                            return (
+                              <label
+                                key={key}
+                                className="flex items-center gap-2 text-[11px] font-semibold text-[#0F1F3D] cursor-pointer select-none"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleMenuSelection(key)}
+                                  className="w-3.5 h-3.5 rounded border-[#CBD8EC] text-[#2563EB] focus:ring-[#2563EB]"
+                                />
+                                <span>{m.name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>

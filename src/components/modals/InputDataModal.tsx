@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
 import { useToast } from '../../context/ToastContext';
 import type { CustomFileUpload, DashboardTab, ShiftCode } from '../../types/dashboard';
@@ -57,6 +58,7 @@ export function InputDataModal({
   initialTab = 'briefing',
   onClose,
 }: InputDataModalProps) {
+  const { canAccessMenu } = useAuth();
   const {
     dataset,
     customMenus,
@@ -139,6 +141,16 @@ export function InputDataModal({
   const [cmValues, setCmValues] = useState<Record<string, string>>({});
   const [cmFiles, setCmFiles] = useState<Record<string, CustomFileUpload>>({});
 
+  const allowedInputTabs = useMemo<InputTab[]>(() => {
+    const base: InputTab[] = (['briefing', 'overtime', 'issue', 'pansol'] as InputTab[]).filter(
+      (t) => canAccessMenu(t)
+    );
+    const custom = customMenus
+      .map((m) => `custom:${m.id}` as InputTab)
+      .filter((t) => canAccessMenu(t));
+    return [...base, ...custom];
+  }, [canAccessMenu, customMenus]);
+
   const activeCustomMenu = useMemo(() => {
     if (!isCustomTab(activeTab)) return null;
     const id = getCustomMenuIdFromTab(activeTab);
@@ -147,10 +159,19 @@ export function InputDataModal({
 
   useEffect(() => {
     if (open) {
-      setActiveTab(initialTab);
+      const nextTab = canAccessMenu(initialTab)
+        ? initialTab
+        : allowedInputTabs[0] ?? initialTab;
+      setActiveTab(nextTab);
       setPaJamUpload(getCurrentHhMm());
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, canAccessMenu, allowedInputTabs]);
+
+  useEffect(() => {
+    if (open && allowedInputTabs.length > 0 && !canAccessMenu(activeTab)) {
+      setActiveTab(allowedInputTabs[0]);
+    }
+  }, [open, activeTab, canAccessMenu, allowedInputTabs]);
 
   useEffect(() => {
     if (!activeCustomMenu) return;
@@ -630,6 +651,7 @@ export function InputDataModal({
 
         <div className="px-5 pt-3.5 pb-1 bg-white">
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#EDF4FE] border border-[#D5E1F2] text-[11px] font-bold">
+            {canAccessMenu('briefing') && (
             <button
               type="button"
               disabled={submitting}
@@ -643,6 +665,8 @@ export function InputDataModal({
               <Megaphone className="w-3 h-3" />
               Briefing
             </button>
+            )}
+            {canAccessMenu('overtime') && (
             <button
               type="button"
               disabled={submitting}
@@ -656,6 +680,8 @@ export function InputDataModal({
               <Clock3 className="w-3 h-3" />
               Overtime
             </button>
+            )}
+            {canAccessMenu('issue') && (
             <button
               type="button"
               disabled={submitting}
@@ -669,6 +695,8 @@ export function InputDataModal({
               <AlertTriangle className="w-3 h-3" />
               Log Gangguan
             </button>
+            )}
+            {canAccessMenu('pansol') && (
             <button
               type="button"
               disabled={submitting}
@@ -682,7 +710,10 @@ export function InputDataModal({
               <FileText className="w-3 h-3" />
               Pansol
             </button>
-            {customMenus.map((menu) => {
+            )}
+            {customMenus
+              .filter((menu) => canAccessMenu(`custom:${menu.id}`))
+              .map((menu) => {
               const tabKey: DashboardTab = `custom:${menu.id}`;
               const CmIcon = getCustomMenuIcon(menu.icon);
               return (

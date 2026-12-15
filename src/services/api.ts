@@ -41,6 +41,7 @@ export interface LoginResponse {
     username: string;
     role: UserRole;
     unitAccess?: UnitAccess;
+    allowedMenus?: string[] | null;
   };
   loginAt?: number;
   expiresAt?: number;
@@ -366,7 +367,8 @@ export async function fetchCsvDataset(csvUrl: string): Promise<DashboardDataset>
 export async function fetchLiveDashboardData(
   config: AppConfig,
   token: string,
-  unit: ChoUnit = 'fixed'
+  unit: ChoUnit = 'fixed',
+  onPermissionsSync?: (allowedMenus: string[] | null) => void
 ): Promise<DashboardDataset> {
   if (config.dataMode === 'live-csv') {
     return fetchCsvDataset(config.csvUrl);
@@ -376,6 +378,7 @@ export async function fetchLiveDashboardData(
     const res = await postGasJson<{
       ok: boolean;
       unit?: ChoUnit;
+      allowedMenus?: string[] | null;
       data?: {
         overtime?: RawGasOvertime[];
         briefing?: RawGasBriefing[];
@@ -394,8 +397,11 @@ export async function fetchLiveDashboardData(
     if (res.ok && res.data) {
       if (unit === 'mobile' && res.unit !== 'mobile') {
         throw new Error(
-          'Backend Google Apps Script belum mendukung unit CHO Mobile (butuh Code.gs v2.7). Silakan salin Code.gs v2.7 ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.'
+          'Backend Google Apps Script belum mendukung unit CHO Mobile (butuh Code.gs v2.9). Silakan salin Code.gs v2.9 ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.'
         );
+      }
+      if (res.allowedMenus !== undefined) {
+        onPermissionsSync?.(res.allowedMenus);
       }
       return hydrateGasDataset(res.data);
     }
@@ -753,7 +759,7 @@ export interface CustomMenuMutationResponse {
 function translateLegacyAppsScriptError(errorMsg?: string): string | undefined {
   if (!errorMsg) return errorMsg;
   if (errorMsg.includes('Action POST tidak dikenal')) {
-    return 'Backend Google Apps Script belum versi terbaru (butuh Code.gs v2.7). Silakan salin Code.gs terbaru ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.';
+    return 'Backend Google Apps Script belum versi terbaru (butuh Code.gs v2.9). Silakan salin Code.gs terbaru ke Apps Script Editor lalu Deploy → Manage deployments → Edit → New version.';
   }
   return errorMsg;
 }
