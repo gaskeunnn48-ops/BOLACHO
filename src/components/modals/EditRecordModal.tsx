@@ -6,6 +6,7 @@ import {
   FileText,
   FileUp,
   ImagePlus,
+  Loader2,
   Lock,
   Megaphone,
   Save,
@@ -33,6 +34,7 @@ import {
   SHIFT_CATALOG,
 } from '../../utils/shifts';
 import { BolaLogo } from '../BolaLogo';
+import { UploadProgressBar, useUploadProgress } from '../UploadProgressBar';
 
 interface EditRecordModalProps {
   target: EditTarget | null;
@@ -49,6 +51,13 @@ export function EditRecordModal({
   const { customLogo, dataset, updatePansolStatus } = useDashboard();
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
+  const {
+    state: uploadProgress,
+    startFilePrep,
+    setFilePrepProgress,
+    finishFilePrep,
+    runWithProgress,
+  } = useUploadProgress();
 
   // Overtime state
   const [otDate, setOtDate] = useState('');
@@ -158,8 +167,11 @@ export function EditRecordModal({
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    startFilePrep('Memproses & mengompresi foto briefing...', file.name);
     try {
+      setFilePrepProgress(45);
       const resized = await resizeImageFileToDataUrl(file, 1024, 0.82);
+      setFilePrepProgress(95);
       setBrNewPhoto(resized);
       setBrClearPhoto(false);
     } catch (err) {
@@ -168,6 +180,7 @@ export function EditRecordModal({
         'error'
       );
     } finally {
+      finishFilePrep();
       e.target.value = '';
     }
   };
@@ -187,8 +200,15 @@ export function EditRecordModal({
       e.target.value = '';
       return;
     }
+    startFilePrep('Membaca file PDF...', file.name);
     const reader = new FileReader();
+    reader.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        setFilePrepProgress(15 + (ev.loaded / ev.total) * 80);
+      }
+    };
     reader.onload = () => {
+      finishFilePrep();
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (dataUrl) {
         setPaNewPdf({
@@ -197,6 +217,10 @@ export function EditRecordModal({
           mimeType: 'application/pdf',
         });
       }
+    };
+    reader.onerror = () => {
+      finishFilePrep();
+      showToast('Gagal membaca file PDF.', 'error');
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -220,8 +244,15 @@ export function EditRecordModal({
       e.target.value = '';
       return;
     }
+    startFilePrep('Membaca file PDF...', file.name);
     const reader = new FileReader();
+    reader.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        setFilePrepProgress(15 + (ev.loaded / ev.total) * 80);
+      }
+    };
     reader.onload = () => {
+      finishFilePrep();
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (dataUrl) {
         setCmNewFiles((prev) => ({
@@ -234,6 +265,10 @@ export function EditRecordModal({
         }));
       }
     };
+    reader.onerror = () => {
+      finishFilePrep();
+      showToast('Gagal membaca file PDF.', 'error');
+    };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
@@ -244,8 +279,11 @@ export function EditRecordModal({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    startFilePrep('Memproses & mengompresi foto...', file.name);
     try {
+      setFilePrepProgress(45);
       const resized = await resizeImageFileToDataUrl(file, 1024, 0.82);
+      setFilePrepProgress(95);
       setCmNewFiles((prev) => ({
         ...prev,
         [fieldKey]: {
@@ -260,6 +298,7 @@ export function EditRecordModal({
         'error'
       );
     } finally {
+      finishFilePrep();
       e.target.value = '';
     }
   };
@@ -274,57 +313,73 @@ export function EditRecordModal({
           showToast('Tanggal, nama personel, dan durasi > 0 wajib diisi.', 'error');
           return;
         }
-        await onSubmit({
-          tipe: 'overtime',
-          original: target.record,
-          updated: {
-            tanggal: otDate,
-            nama: otNama.trim().toUpperCase(),
-            shiftCode: otShift,
-            shiftTime:
-              otSchedule.trim() || calculateOtSchedule(otShift, dur),
-            durasi: dur,
-            reasonCategory: otReasonCat,
-            reasonDetail: otReasonDetail.trim(),
-          },
-        });
+        await runWithProgress(
+          { hasAttachment: false, fileName: otNama.trim().toUpperCase() },
+          () =>
+            onSubmit({
+              tipe: 'overtime',
+              original: target.record,
+              updated: {
+                tanggal: otDate,
+                nama: otNama.trim().toUpperCase(),
+                shiftCode: otShift,
+                shiftTime:
+                  otSchedule.trim() || calculateOtSchedule(otShift, dur),
+                durasi: dur,
+                reasonCategory: otReasonCat,
+                reasonDetail: otReasonDetail.trim(),
+              },
+            })
+        );
       } else if (target.tipe === 'briefing') {
         if (!brDate || !brMateri.trim()) {
           showToast('Tanggal dan materi briefing wajib diisi.', 'error');
           return;
         }
-        await onSubmit({
-          tipe: 'briefing',
-          original: target.record,
-          updated: {
-            tanggal: brDate,
-            kategori: brKategori,
-            materi: brMateri.trim(),
-            pic: brPic.trim().toUpperCase() || 'CHO TEAM',
-            fotoUrl: brClearPhoto ? '' : target.record.fotoUrl,
-            fotoBase64: brNewPhoto?.dataUrl,
-            fotoFileName: brNewPhoto?.fileName,
-            fotoMimeType: brNewPhoto?.mimeType,
-            clearPhoto: brClearPhoto,
+        await runWithProgress(
+          {
+            hasAttachment: Boolean(brNewPhoto?.dataUrl),
+            attachmentKind: 'foto',
+            fileName: brNewPhoto?.fileName,
           },
-        });
+          () =>
+            onSubmit({
+              tipe: 'briefing',
+              original: target.record,
+              updated: {
+                tanggal: brDate,
+                kategori: brKategori,
+                materi: brMateri.trim(),
+                pic: brPic.trim().toUpperCase() || 'CHO TEAM',
+                fotoUrl: brClearPhoto ? '' : target.record.fotoUrl,
+                fotoBase64: brNewPhoto?.dataUrl,
+                fotoFileName: brNewPhoto?.fileName,
+                fotoMimeType: brNewPhoto?.mimeType,
+                clearPhoto: brClearPhoto,
+              },
+            })
+        );
       } else if (target.tipe === 'issue') {
         const dt = parseInt(isDowntime, 10);
         if (!isDate || !isAplikasi.trim() || !Number.isFinite(dt) || dt < 0) {
           showToast('Tanggal, aplikasi, dan durasi downtime wajib diisi.', 'error');
           return;
         }
-        await onSubmit({
-          tipe: 'issue',
-          original: target.record,
-          updated: {
-            tanggal: isDate,
-            aplikasi: isAplikasi.trim().toUpperCase(),
-            jamMulai: isJamMulai || '00:00',
-            downtime: dt,
-            rootCause: isRootCause.trim(),
-          },
-        });
+        await runWithProgress(
+          { hasAttachment: false, fileName: isAplikasi.trim().toUpperCase() },
+          () =>
+            onSubmit({
+              tipe: 'issue',
+              original: target.record,
+              updated: {
+                tanggal: isDate,
+                aplikasi: isAplikasi.trim().toUpperCase(),
+                jamMulai: isJamMulai || '00:00',
+                downtime: dt,
+                rootCause: isRootCause.trim(),
+              },
+            })
+        );
       } else if (target.tipe === 'pansol') {
         const selectedRepl = otherPansolCandidates.find(
           (p) => p.id === paReplacedById
@@ -340,33 +395,45 @@ export function EditRecordModal({
             : '';
 
         if (!isAdmin) {
-          await updatePansolStatus(target.record, {
-            status: paStatus,
-            replacedById: resolvedReplacedById,
-            replacedByJudul: resolvedReplacedByJudul,
-          });
+          await runWithProgress(
+            { hasAttachment: false, fileName: target.record.judul },
+            () =>
+              updatePansolStatus(target.record, {
+                status: paStatus,
+                replacedById: resolvedReplacedById,
+                replacedByJudul: resolvedReplacedByJudul,
+              })
+          );
         } else {
           if (!paDate || !paCreator.trim() || !paJudul.trim()) {
             showToast('Tgl Upload, Creator, dan Judul Pansol wajib diisi.', 'error');
             return;
           }
-          await onSubmit({
-            tipe: 'pansol',
-            original: target.record,
-            updated: {
-              tanggal: paDate,
-              jamUpload: target.record.jamUpload,
-              creator: paCreator.trim().toUpperCase(),
-              judul: paJudul.trim(),
-              pdfFileName: paNewPdf?.fileName || target.record.pdfFileName,
-              pdfUrl: target.record.pdfUrl,
-              pdfBase64: paNewPdf?.dataUrl,
-              pdfMimeType: paNewPdf?.mimeType,
-              status: paStatus,
-              replacedById: resolvedReplacedById,
-              replacedByJudul: resolvedReplacedByJudul,
+          await runWithProgress(
+            {
+              hasAttachment: Boolean(paNewPdf?.dataUrl),
+              attachmentKind: 'pdf',
+              fileName: paNewPdf?.fileName || paJudul.trim(),
             },
-          });
+            () =>
+              onSubmit({
+                tipe: 'pansol',
+                original: target.record,
+                updated: {
+                  tanggal: paDate,
+                  jamUpload: target.record.jamUpload,
+                  creator: paCreator.trim().toUpperCase(),
+                  judul: paJudul.trim(),
+                  pdfFileName: paNewPdf?.fileName || target.record.pdfFileName,
+                  pdfUrl: target.record.pdfUrl,
+                  pdfBase64: paNewPdf?.dataUrl,
+                  pdfMimeType: paNewPdf?.mimeType,
+                  status: paStatus,
+                  replacedById: resolvedReplacedById,
+                  replacedByJudul: resolvedReplacedByJudul,
+                },
+              })
+          );
         }
       } else {
         if (!cmDate) {
@@ -389,16 +456,33 @@ export function EditRecordModal({
             cleanedValues[f.key] = val;
           }
         }
-        await onSubmit({
-          tipe: 'custom',
-          menuId: target.menu.id,
-          original: target.record,
-          updated: {
-            tanggal: cmDate,
-            values: cleanedValues,
-            files: Object.keys(cmNewFiles).length > 0 ? cmNewFiles : undefined,
+        const newFiles = Object.values(cmNewFiles);
+        const firstNewFile = newFiles[0];
+        const kind: 'pdf' | 'foto' | 'file' =
+          firstNewFile?.mimeType === 'application/pdf'
+            ? 'pdf'
+            : firstNewFile?.mimeType?.startsWith('image/')
+            ? 'foto'
+            : 'file';
+
+        await runWithProgress(
+          {
+            hasAttachment: newFiles.length > 0,
+            attachmentKind: kind,
+            fileName: firstNewFile?.fileName || target.menu.name,
           },
-        });
+          () =>
+            onSubmit({
+              tipe: 'custom',
+              menuId: target.menu.id,
+              original: target.record,
+              updated: {
+                tanggal: cmDate,
+                values: cleanedValues,
+                files: newFiles.length > 0 ? cmNewFiles : undefined,
+              },
+            })
+        );
       }
       onClose();
     } finally {
@@ -450,11 +534,20 @@ export function EditRecordModal({
             type="button"
             aria-label="Tutup form edit"
             onClick={onClose}
-            className="p-1.5 rounded-full text-blue-100 hover:text-white hover:bg-white/15 transition"
+            disabled={saving}
+            className="p-1.5 rounded-full text-blue-100 hover:text-white hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        <UploadProgressBar
+          visible={uploadProgress.active}
+          progress={uploadProgress.progress}
+          label={uploadProgress.label}
+          sublabel={uploadProgress.sublabel}
+          completed={uploadProgress.completed}
+        />
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-3.5 text-xs">
           {target.tipe === 'overtime' && (
@@ -1044,8 +1137,16 @@ export function EditRecordModal({
               disabled={saving}
               className="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bola-btn-primary bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#2563EB] hover:from-[#16387D] hover:to-[#1D4ED8] text-white font-bold shadow-md disabled:opacity-60 transition"
             >
-              <Save className="w-3.5 h-3.5" />
-              {saving ? 'Menyimpan...' : 'Simpan perubahan'}
+              {saving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Save className="w-3.5 h-3.5" />
+              )}
+              {saving
+                ? brNewPhoto || paNewPdf || Object.keys(cmNewFiles).length > 0
+                  ? 'Mengunggah...'
+                  : 'Menyimpan...'
+                : 'Simpan perubahan'}
             </button>
           </div>
         </form>

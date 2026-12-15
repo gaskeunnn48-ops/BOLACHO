@@ -6,6 +6,7 @@ import {
   FileText,
   FileUp,
   ImagePlus,
+  Loader2,
   Lock,
   Megaphone,
   Plus,
@@ -28,6 +29,7 @@ import {
   SHIFT_CATALOG,
 } from '../../utils/shifts';
 import { BolaLogo } from '../BolaLogo';
+import { UploadProgressBar, useUploadProgress } from '../UploadProgressBar';
 
 export type InputTab = DashboardTab;
 
@@ -70,6 +72,13 @@ export function InputDataModal({
   const todayIso = formatIsoDate(new Date());
   const [activeTab, setActiveTab] = useState<InputTab>(initialTab);
   const [submitting, setSubmitting] = useState(false);
+  const {
+    state: uploadProgress,
+    startFilePrep,
+    setFilePrepProgress,
+    finishFilePrep,
+    runWithProgress,
+  } = useUploadProgress();
 
   // Overtime state
   const [otDate, setOtDate] = useState(todayIso);
@@ -198,8 +207,11 @@ export function InputDataModal({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    startFilePrep('Memproses & mengompresi foto briefing...', file.name);
     try {
+      setFilePrepProgress(45);
       const resized = await resizeImageFileToDataUrl(file, 1024, 0.82);
+      setFilePrepProgress(95);
       setBrPhoto(resized);
     } catch (err) {
       showToast(
@@ -207,6 +219,7 @@ export function InputDataModal({
         'error'
       );
     } finally {
+      finishFilePrep();
       e.target.value = '';
     }
   };
@@ -263,7 +276,13 @@ export function InputDataModal({
         }));
       }
 
-      await addOvertimeRows(rowsToSubmit);
+      await runWithProgress(
+        {
+          hasAttachment: false,
+          fileName: `${rowsToSubmit.length} data overtime`,
+        },
+        () => addOvertimeRows(rowsToSubmit)
+      );
       setOtNames(['']);
       setBulkPasteText('');
       setShowBulkPaste(false);
@@ -283,17 +302,25 @@ export function InputDataModal({
     }
     setSubmitting(true);
     try {
-      await addBriefingRow({
-        id: `br-${Date.now()}`,
-        tipe: 'briefing',
-        tanggal: brDate,
-        kategori: brKategori,
-        materi: brMateri.trim(),
-        pic: brPic.trim().toUpperCase(),
-        fotoBase64: brPhoto?.dataUrl,
-        fotoFileName: brPhoto?.fileName,
-        fotoMimeType: brPhoto?.mimeType,
-      });
+      await runWithProgress(
+        {
+          hasAttachment: Boolean(brPhoto?.dataUrl),
+          attachmentKind: 'foto',
+          fileName: brPhoto?.fileName,
+        },
+        () =>
+          addBriefingRow({
+            id: `br-${Date.now()}`,
+            tipe: 'briefing',
+            tanggal: brDate,
+            kategori: brKategori,
+            materi: brMateri.trim(),
+            pic: brPic.trim().toUpperCase(),
+            fotoBase64: brPhoto?.dataUrl,
+            fotoFileName: brPhoto?.fileName,
+            fotoMimeType: brPhoto?.mimeType,
+          })
+      );
       setBrPic('');
       setBrMateri('');
       setBrPhoto(null);
@@ -312,15 +339,22 @@ export function InputDataModal({
     }
     setSubmitting(true);
     try {
-      await addIssueRow({
-        id: `is-${Date.now()}`,
-        tipe: 'issue',
-        tanggal: isDate,
-        aplikasi: isAplikasi,
-        jamMulai: isJamMulai,
-        downtime: dt,
-        rootCause: isRootCause.trim(),
-      });
+      await runWithProgress(
+        {
+          hasAttachment: false,
+          fileName: `Log gangguan ${isAplikasi}`,
+        },
+        () =>
+          addIssueRow({
+            id: `is-${Date.now()}`,
+            tipe: 'issue',
+            tanggal: isDate,
+            aplikasi: isAplikasi,
+            jamMulai: isJamMulai,
+            downtime: dt,
+            rootCause: isRootCause.trim(),
+          })
+      );
       setIsRootCause('');
       onClose();
     } finally {
@@ -343,8 +377,15 @@ export function InputDataModal({
       e.target.value = '';
       return;
     }
+    startFilePrep('Membaca file PDF...', file.name);
     const reader = new FileReader();
+    reader.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        setFilePrepProgress(15 + (ev.loaded / ev.total) * 80);
+      }
+    };
     reader.onload = () => {
+      finishFilePrep();
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) {
         showToast('Gagal membaca file PDF.', 'error');
@@ -358,6 +399,7 @@ export function InputDataModal({
       });
     };
     reader.onerror = () => {
+      finishFilePrep();
       showToast('Gagal membaca file PDF.', 'error');
     };
     reader.readAsDataURL(file);
@@ -382,8 +424,15 @@ export function InputDataModal({
       e.target.value = '';
       return;
     }
+    startFilePrep('Membaca file PDF...', file.name);
     const reader = new FileReader();
+    reader.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        setFilePrepProgress(15 + (ev.loaded / ev.total) * 80);
+      }
+    };
     reader.onload = () => {
+      finishFilePrep();
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (dataUrl) {
         setCmFiles((prev) => ({
@@ -396,6 +445,10 @@ export function InputDataModal({
         }));
       }
     };
+    reader.onerror = () => {
+      finishFilePrep();
+      showToast('Gagal membaca file PDF.', 'error');
+    };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
@@ -406,8 +459,11 @@ export function InputDataModal({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    startFilePrep('Memproses & mengompresi gambar...', file.name);
     try {
+      setFilePrepProgress(45);
       const resized = await resizeImageFileToDataUrl(file, 1024, 0.82);
+      setFilePrepProgress(95);
       setCmFiles((prev) => ({
         ...prev,
         [fieldKey]: {
@@ -422,6 +478,7 @@ export function InputDataModal({
         'error'
       );
     } finally {
+      finishFilePrep();
       e.target.value = '';
     }
   };
@@ -454,18 +511,35 @@ export function InputDataModal({
       cleanedValues[f.key] = val;
     }
 
+    const attachedFiles = Object.values(cmFiles);
+    const firstFile = attachedFiles[0];
+    const attachmentKind: 'pdf' | 'foto' | 'file' =
+      firstFile?.mimeType === 'application/pdf'
+        ? 'pdf'
+        : firstFile?.mimeType?.startsWith('image/')
+        ? 'foto'
+        : 'file';
+
     setSubmitting(true);
     try {
-      await addCustomRow(
+      await runWithProgress(
         {
-          id: `cm-${activeCustomMenu.id}-${Date.now()}`,
-          tipe: 'custom',
-          menuId: activeCustomMenu.id,
-          tanggal: cmDate,
-          values: cleanedValues,
-          files: Object.keys(cmFiles).length > 0 ? cmFiles : undefined,
+          hasAttachment: attachedFiles.length > 0,
+          attachmentKind,
+          fileName: firstFile?.fileName || activeCustomMenu.name,
         },
-        activeCustomMenu.name
+        () =>
+          addCustomRow(
+            {
+              id: `cm-${activeCustomMenu.id}-${Date.now()}`,
+              tipe: 'custom',
+              menuId: activeCustomMenu.id,
+              tanggal: cmDate,
+              values: cleanedValues,
+              files: attachedFiles.length > 0 ? cmFiles : undefined,
+            },
+            activeCustomMenu.name
+          )
       );
       onClose();
     } finally {
@@ -487,18 +561,26 @@ export function InputDataModal({
     setPaJamUpload(lockedJam);
     setSubmitting(true);
     try {
-      await addPansolRow({
-        id: `pa-${Date.now()}`,
-        tipe: 'pansol',
-        tanggal: paDate,
-        jamUpload: lockedJam,
-        creator: paCreator.trim().toUpperCase(),
-        judul: paJudul.trim(),
-        pdfBase64: paPdf.dataUrl,
-        pdfFileName: paPdf.fileName,
-        pdfMimeType: paPdf.mimeType,
-        replacesPansolId: paReplacesId || undefined,
-      });
+      await runWithProgress(
+        {
+          hasAttachment: true,
+          attachmentKind: 'pdf',
+          fileName: paPdf.fileName,
+        },
+        () =>
+          addPansolRow({
+            id: `pa-${Date.now()}`,
+            tipe: 'pansol',
+            tanggal: paDate,
+            jamUpload: lockedJam,
+            creator: paCreator.trim().toUpperCase(),
+            judul: paJudul.trim(),
+            pdfBase64: paPdf.dataUrl,
+            pdfFileName: paPdf.fileName,
+            pdfMimeType: paPdf.mimeType,
+            replacesPansolId: paReplacesId || undefined,
+          })
+      );
       setPaCreator('');
       setPaJudul('');
       setPaReplacesId('');
@@ -531,18 +613,28 @@ export function InputDataModal({
             type="button"
             aria-label="Tutup modal input"
             onClick={onClose}
-            className="p-1.5 rounded-full text-blue-100 hover:text-white hover:bg-white/15 transition"
+            disabled={submitting}
+            className="p-1.5 rounded-full text-blue-100 hover:text-white hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
+        <UploadProgressBar
+          visible={uploadProgress.active}
+          progress={uploadProgress.progress}
+          label={uploadProgress.label}
+          sublabel={uploadProgress.sublabel}
+          completed={uploadProgress.completed}
+        />
+
         <div className="px-5 pt-3.5 pb-1 bg-white">
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#EDF4FE] border border-[#D5E1F2] text-[11px] font-bold">
             <button
               type="button"
+              disabled={submitting}
               onClick={() => setActiveTab('briefing')}
-              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition disabled:opacity-60 disabled:pointer-events-none ${
                 activeTab === 'briefing'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -553,8 +645,9 @@ export function InputDataModal({
             </button>
             <button
               type="button"
+              disabled={submitting}
               onClick={() => setActiveTab('overtime')}
-              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition disabled:opacity-60 disabled:pointer-events-none ${
                 activeTab === 'overtime'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -565,8 +658,9 @@ export function InputDataModal({
             </button>
             <button
               type="button"
+              disabled={submitting}
               onClick={() => setActiveTab('issue')}
-              className={`flex-1 min-w-[105px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[105px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition disabled:opacity-60 disabled:pointer-events-none ${
                 activeTab === 'issue'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -577,8 +671,9 @@ export function InputDataModal({
             </button>
             <button
               type="button"
+              disabled={submitting}
               onClick={() => setActiveTab('pansol')}
-              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
+              className={`flex-1 min-w-[90px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition disabled:opacity-60 disabled:pointer-events-none ${
                 activeTab === 'pansol'
                   ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                   : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -594,8 +689,9 @@ export function InputDataModal({
                 <button
                   key={menu.id}
                   type="button"
+                  disabled={submitting}
                   onClick={() => setActiveTab(tabKey)}
-                  className={`flex-1 min-w-[95px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition ${
+                  className={`flex-1 min-w-[95px] py-1.5 px-2.5 rounded-xl inline-flex items-center justify-center gap-1 transition disabled:opacity-60 disabled:pointer-events-none ${
                     activeTab === tabKey
                       ? 'bg-gradient-to-r from-[#102B63] to-[#2563EB] text-white shadow-sm'
                       : 'text-slate-600 hover:text-[#0F1F3D]'
@@ -739,17 +835,23 @@ export function InputDataModal({
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={onClose}
-                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 text-xs font-bold text-slate-600"
+                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-bold text-slate-600"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
                 >
-                  {submitting ? 'Menyimpan...' : 'Simpan briefing'}
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {submitting
+                    ? brPhoto
+                      ? 'Mengunggah...'
+                      : 'Menyimpan...'
+                    : 'Simpan briefing'}
                 </button>
               </div>
             </form>
@@ -995,16 +1097,18 @@ export function InputDataModal({
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={onClose}
-                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 text-xs font-bold text-slate-600"
+                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-bold text-slate-600"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
                 >
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   {submitting ? 'Menyimpan...' : 'Simpan overtime'}
                 </button>
               </div>
@@ -1114,16 +1218,18 @@ export function InputDataModal({
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={onClose}
-                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 text-xs font-bold text-slate-600"
+                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-bold text-slate-600"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
                 >
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   {submitting ? 'Menyimpan...' : 'Simpan log gangguan'}
                 </button>
               </div>
@@ -1291,16 +1397,18 @@ export function InputDataModal({
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={onClose}
-                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 text-xs font-bold text-slate-600"
+                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-bold text-slate-600"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
                 >
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   {submitting ? 'Mengunggah PDF...' : 'Simpan Pansol'}
                 </button>
               </div>
@@ -1522,17 +1630,23 @@ export function InputDataModal({
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={onClose}
-                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 text-xs font-bold text-slate-600"
+                  className="px-4 py-2 rounded-full border border-[#D5E1F2] bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-bold text-slate-600"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-gradient-to-r from-[#102B63] via-[#1D4ED8] to-[#3B82F6] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold shadow transition"
                 >
-                  {submitting ? 'Menyimpan...' : `Simpan ${activeCustomMenu.name}`}
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {submitting
+                    ? Object.keys(cmFiles).length > 0
+                      ? 'Mengunggah...'
+                      : 'Menyimpan...'
+                    : `Simpan ${activeCustomMenu.name}`}
                 </button>
               </div>
             </form>
